@@ -31,6 +31,7 @@ This is a free, open-source fan project. Ways to support it:
 - ⭐ **Star the repository** and share it with other Lost Planet fans.
 - 🐞 **Report bugs** and help test new game builds.
 - 📝 **Improve docs / translations** with a pull request.
-- ☕ **Donation links** (optional): add your Ko-fi / Buy Me a Coffee / PayPal / GitHub Sponsors link in `docs/index.html` (search for `DONATE-LINKS`) and in `.github/FUNDING.yml`.
+- ☕ **Ko-fi (optional donation)**: https://ko-fi.com/anoos1987 — دعم اختياري لتطوير المود واستمراره.
+- 🐞 **Report bugs / اقتراحات**: https://github.com/anoos1987/lp1-colonies-coop/issues
 
 Support page: https://anoos1987.github.io/lp1-colonies-coop/

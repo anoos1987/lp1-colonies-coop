@@ -83,6 +83,9 @@ build.bat
 ### الدعم
 راجع [SUPPORT.md](SUPPORT.md) أو صفحة الدعم: https://anoos1987.github.io/lp1-colonies-coop/
 
+- ☕ دعم اختياري عبر Ko-fi: https://ko-fi.com/anoos1987
+- 🐞 بلاغات المشاكل والأفكار: [Issues](../../issues)
+
 ---
 
 ## English
@@ -113,6 +116,9 @@ Uses vendored [MinHook](https://github.com/TsudaKageyu/minhook) (BSD-2-Clause, s
 
 ### Support
 See [SUPPORT.md](SUPPORT.md) or the support page: https://anoos1987.github.io/lp1-colonies-coop/
+
+- ☕ Optional donation via Ko-fi: https://ko-fi.com/anoos1987
+- 🐞 Bug reports & ideas: [Issues](../../issues)
 
 ---
 
