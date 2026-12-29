@@ -1,0 +1,16 @@
+name: ✨ Feature request
+description: Suggest a new option or improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to add?
+      description: Describe the feature and why it would help.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Extra details
+      description: Alternatives, examples, or screenshots.

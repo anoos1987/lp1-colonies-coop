@@ -1,0 +1,19 @@
+# Build artifacts
+*.obj
+*.exp
+*.lib
+*.map
+*.pdb
+*.ilk
+*.dll
+*.exe
+src/dinput8.dll
+
+# Runtime logs / crash dumps
+*.log
+lp1crash_*.dmp
+lp1ring_*.log
+lp1coop.log
+
+# Local settings (keep the example template)
+lp1coop.ini

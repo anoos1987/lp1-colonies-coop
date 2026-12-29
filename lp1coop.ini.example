@@ -1,0 +1,29 @@
+[net]
+; 1 = local split-screen co-op on one PC (network disabled)
+Split=1
+; UDP port for the legacy two-PC network mode (unused when Split=1)
+Port=47777
+; Peer IP(s) for legacy network mode (comma-separated, empty = UDP broadcast)
+Peer=
+; 1 = single-PC test (copy P1 input to P2, no network)
+TestLoopback=0
+; XInput slot for local pad
+Pad=0
+
+[options]
+; All options below are editable live from the in-game F8 menu and saved here.
+PlayerSpeed=2.0
+VSSpeed=2.0
+AnchorLength=2400
+Fov=75
+HudHideSec=1.0
+AirPullSpeed=45
+ShotPower=1.0
+; 2 = span both monitors during gameplay, 1 = single monitor
+Screens=2
+; 1 = P1 on right monitor / P2 on left
+SwapScreens=0
+InfiniteAmmo=1
+InfiniteTeng=1
+P2Invuln=1
+FriendlyFire=0

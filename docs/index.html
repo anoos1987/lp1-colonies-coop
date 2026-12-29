@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LP1 Colonies Co-op — صفحة الدعم / Support</title>
+<style>
+  :root { --bg:#0b1020; --card:#141b31; --line:#26304f; --txt:#e8eefc; --mut:#9fb0d0; --acc:#5ee7ff; --acc2:#ffd75e; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: radial-gradient(1200px 700px at 80% -10%, #1b2b55 0%, var(--bg) 60%); color:var(--txt); line-height:1.8; }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 42px 20px 64px; }
+  header { text-align:center; margin-bottom: 30px; }
+  .badge { display:inline-block; background:#20305c; color:var(--acc); border:1px solid var(--line); border-radius:999px; padding:4px 14px; font-size:13px; margin-bottom:12px; }
+  h1 { margin:0 0 8px; font-size: clamp(26px, 4vw, 40px); }
+  .sub { color:var(--mut); font-size: 16px; margin:0; }
+  .card { background: linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,0)) , var(--card); border:1px solid var(--line); border-radius:16px; padding:22px 24px; margin:18px 0; box-shadow: 0 12px 30px rgba(0,0,0,.25); }
+  h2 { margin:0 0 10px; font-size:20px; color:var(--acc); }
+  p { margin:8px 0; color:#d7e0f5; }
+  ul { margin:8px 0; padding-inline-start: 22px; }
+  li { margin:6px 0; }
+  a { color: var(--acc); text-decoration:none; }
+  a:hover { text-decoration: underline; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap:14px; margin-top:12px; }
+  .tile { background:#101830; border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .tile h3 { margin:0 0 6px; font-size:16px; color:var(--acc2); }
+  .tile p { margin:0; font-size:14px; color:var(--mut); }
+  .ai { border-color:#6b5a1f; background: linear-gradient(180deg, rgba(255,215,94,.08), rgba(255,215,94,.02)); }
+  .ai h2 { color: var(--acc2); }
+  .en { direction: ltr; text-align: left; }
+  .btns { display:flex; flex-wrap:wrap; gap:10px; margin-top:12px; }
+  .btn { display:inline-block; padding:10px 16px; border-radius:10px; border:1px solid var(--line); background:#182448; color:var(--txt); font-weight:600; }
+  .btn.primary { background: linear-gradient(135deg, #2a7fff, #5ee7ff); color:#06203a; border:none; }
+  .btn:hover { text-decoration:none; filter: brightness(1.1); }
+  footer { text-align:center; color:var(--mut); font-size:13px; margin-top:28px; }
+  code { background:#0c1327; border:1px solid var(--line); border-radius:6px; padding:1px 6px; font-size:13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="badge">Lost Planet: Extreme Condition — Colonies Edition · DX9</div>
+    <h1>LP1 Colonies Co-op</h1>
+    <p class="sub">طور الحملة تعاوني محلي بشاشتين · Local 2-player split-screen campaign co-op</p>
+  </header>
+
+  <div class="card ai">
+    <h2>🤖 مبني بالذكاء الاصطناعي / Built with AI</h2>
+    <p>هذا المشروع تم تطويره بمساعدة الذكاء الاصطناعي: الكود وفحص عناوين اللعبة وإصلاح الأعطال والتوثيق أُنتجت بواسطة وكيل برمجة ذكي (<b>OpenCode + DeepSeek V4.1 Flash</b>) بإشراف وتوجيه واختبار حي من المؤلف البشري.</p>
+    <p class="en">This project was developed with AI assistance. Code, game reverse-engineering research, crash fixes and documentation were created by an AI coding agent (<b>OpenCode + DeepSeek V4.1 Flash</b>) under the direction and live testing of the human author. AI can make mistakes — backups are always recommended.</p>
+  </div>
+
+  <div class="card">
+    <h2>⬇️ التحميل والتثبيت / Download &amp; Install</h2>
+    <ul>
+      <li>حمّل أحدث نسخة من <a href="https://github.com/anoos1987/lp1-colonies-coop/releases">صفحة Releases</a>.</li>
+      <li>انسخ <code>dinput8.dll</code> و <code>lp1coop.ini</code> إلى مجلد اللعبة بجانب <code>LostPlanetColoniesDX9.exe</code>.</li>
+      <li>شغّل نسخة <b>DX9</b> من اللعبة. تأكد أن <code>lp1coop.ini</code> فيه <code>[net] Split=1</code>.</li>
+      <li>اضغط <b>F8</b> داخل اللعبة لفتح قائمة الخيارات (سرعة اللاعب/الآلي، طول الخطاف، FOV، قوة الطلقات، ترتيب الشاشات، وغيرها).</li>
+    </ul>
+    <div class="btns">
+      <a class="btn primary" href="https://github.com/anoos1987/lp1-colonies-coop">المستودع على GitHub</a>
+      <a class="btn" href="https://github.com/anoos1987/lp1-colonies-coop/releases">Releases</a>
+      <a class="btn" href="https://github.com/anoos1987/lp1-colonies-coop/issues">الإبلاغ عن مشكلة / Issues</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>🛠️ المساعدة / Help</h2>
+    <div class="grid">
+      <div class="tile">
+        <h3>القائمة والمشاهد</h3>
+        <p>القوائم والمشاهد السينمائية تُعرض 1920×1080 أصلية على الشاشتين بدون تمطيط، والتمدد الكبير فقط أثناء اللعب.</p>
+      </div>
+      <div class="tile">
+        <h3>ذراع التحكم</h3>
+        <p>P1 على ذراع التحكم الأولى (0) و P2 على الثانية (1). تأكد من توصيلهما قبل بدء المهمة.</p>
+      </div>
+      <div class="tile">
+        <h3>مشاكل أو أعطال</h3>
+        <p>أرفق <code>lp1coop.log</code> وآخر أسطر السجل في بلاغ GitHub مع وصف المشكلة وإعداداتك.</p>
+      </div>
+      <div class="tile">
+        <h3>الحفظ</h3>
+        <p>خذ نسخة احتياطية من مجلد الحفظ قبل أول تشغيل، اللاعبان يتشاركان نفس الحفظ لأن اللعبة تعمل بعملية واحدة.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>❤️ دعم المشروع / Support the project</h2>
+    <p>المشروع مجاني ومفتوح المصدر. طرق الدعم:</p>
+    <div class="grid">
+      <div class="tile">
+        <h3>⭐ Star &amp; Share</h3>
+        <p>أعطِ المستودع نجمة وشارك المشروع مع عشاق Lost Planet.</p>
+      </div>
+      <div class="tile">
+        <h3>🐞 Bugs &amp; Testing</h3>
+        <p>جرّب النسخ الجديدة وأبلغ عن أي مشكلة أو اقتراح عبر Issues.</p>
+      </div>
+      <div class="tile">
+        <h3>📝 Contribute</h3>
+        <p>حسّن التوثيق أو الترجمة أو أرسل Pull Request.</p>
+      </div>
+    </div>
+
+    <!-- DONATE-LINKS: ضع روابط الدعم المالي هنا (Ko-fi / Buy Me a Coffee / PayPal / GitHub Sponsors)
+    <div class="btns" style="margin-top:16px">
+      <a class="btn primary" href="https://ko-fi.com/yourname" target="_blank" rel="noopener">☕ Ko-fi</a>
+      <a class="btn" href="https://paypal.me/yourname" target="_blank" rel="noopener">PayPal</a>
+    </div>
+    -->
+    <p style="color:var(--mut);font-size:14px;margin-top:14px">لإضافة روابط التبرع: عدّل <code>docs/index.html</code> عند علامة <code>DONATE-LINKS</code> أو ملف <code>.github/FUNDING.yml</code>.</p>
+  </div>
+
+  <footer>
+    مشروع غير رسمي وغير تابع لشركة Capcom · Unofficial fan project, not affiliated with Capcom.<br>
+    الكود بترخيص MIT · Code licensed under MIT · MinHook BSD-2-Clause
+  </footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,51 @@
+name: 🐞 Bug report
+description: Report a crash, display problem, or gameplay bug
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve the mod! Please do not upload copyrighted game files or full save files.
+  - type: input
+    id: version
+    attributes:
+      label: Mod version / release
+      placeholder: "e.g. v0.1.0 or build 284160"
+    validations:
+      required: true
+  - type: dropdown
+    id: exe
+    attributes:
+      label: Game executable
+      options:
+        - LostPlanetColoniesDX9.exe (DX9)
+        - LostPlanetColoniesDX10.exe (DX10)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Launch mission ...
+        2. Press F8 / open pause menu ...
+        3. ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (lp1coop.log / lp1ring)
+      description: Paste the last relevant lines, especially errors or display mode lines.
+      render: text
+  - type: input
+    id: setup
+    attributes:
+      label: Setup
+      placeholder: "Windows version, monitor layout/resolution, controllers"
