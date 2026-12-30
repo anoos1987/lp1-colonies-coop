@@ -81,18 +81,20 @@ static bool g_splitP2Creating = false;   // true only while our split activation
 static uint32_t g_splitCamCfgDone = 0;   // split: cam1 pointer that already received camera preset config
 
 // ---- Options menu (F8): runtime-tunable co-op options saved in lp1coop.ini [options] ----
-static volatile float g_optPlayerSpeed = 2.0f;    // on-foot human movement speed multiplier
-static volatile float g_optVSSpeed = 2.0f;        // Vital Suit movement speed multiplier
-static volatile float g_optAnchorRange = 2400.0f; // anchor (grapple) max range
-static volatile float g_optFov = 75.0f;           // split-screen camera FOV (degrees)
-static volatile float g_optHudHideSec = 1.0f;     // hide HUD after N seconds without firing (0 = never)
-static volatile float g_optAirPullStep = 45.0f;   // air anchor pull step per frame
+// Defaults kept close to the original game values (player speed 1.0, VS speed 1.0, anchor range 1200,
+// engine camera FOV 50, vanilla HUD always visible, normal ammo/T-ENG/health).
+static volatile float g_optPlayerSpeed = 1.0f;    // on-foot human movement speed multiplier
+static volatile float g_optVSSpeed = 1.0f;        // Vital Suit movement speed multiplier
+static volatile float g_optAnchorRange = 1200.0f; // anchor (grapple) max range
+static volatile float g_optFov = 50.0f;           // split-screen camera FOV (degrees)
+static volatile float g_optHudHideSec = 0.0f;     // hide HUD after N seconds without firing (0 = never, vanilla)
+static volatile float g_optAirPullStep = 30.0f;   // air anchor pull step per frame
 static volatile float g_optShotPower = 1.0f;      // player shots damage multiplier (>=1)
 static volatile int g_optTwoScreens = 1;          // 1 = game spans both monitors, 0 = single monitor
 static volatile int g_optSwapScreens = 0;         // 0 = P1 left / P2 right, 1 = P1 right / P2 left
-static volatile int g_optInfiniteAmmo = 1;        // keep mags/total ammo topped up (0 = normal ammo)
-static volatile int g_optInfiniteTeng = 1;        // keep P1 T-ENG full (0 = normal drain)
-static volatile int g_optP2Invuln = 1;            // P2 cannot be damaged (0 = normal health)
+static volatile int g_optInfiniteAmmo = 0;        // keep mags/total ammo topped up (0 = normal ammo)
+static volatile int g_optInfiniteTeng = 0;        // keep P1 T-ENG full (0 = normal drain)
+static volatile int g_optP2Invuln = 0;            // P2 cannot be damaged (0 = normal health)
 static volatile int g_optFriendlyFire = 0;        // 0 = P1/P2 shots block on each other, 1 = allow FF
 static volatile int g_optP1InfiniteHP = 0;        // P1 infinite health: never loses life, still hit-reacted
 static volatile int g_optP1Unaffected = 0;        // P1 unaffected: ignores damage and all hit reactions/effects
@@ -361,12 +363,12 @@ static void loadOptionsIni(const char* ini) {
         b[0]=0; GetPrivateProfileStringA("net", "Fov", "", b, sizeof(b), ini);
         if (b[0]) { float v=(float)atof(b); if (v>10.0f && v<150.0f) g_optFov=v; }
     }
-    if (g_optPlayerSpeed < 0.5f || g_optPlayerSpeed > 4.0f) g_optPlayerSpeed = 2.0f;
-    if (g_optVSSpeed < 0.5f || g_optVSSpeed > 4.0f) g_optVSSpeed = 2.0f;
-    if (g_optAnchorRange < 1000.0f || g_optAnchorRange > 8000.0f) g_optAnchorRange = 2400.0f;
-    if (g_optFov < 30.0f || g_optFov > 140.0f) g_optFov = 75.0f;
-    if (g_optHudHideSec < 0.0f || g_optHudHideSec > 10.0f) g_optHudHideSec = 1.0f;
-    if (g_optAirPullStep < 10.0f || g_optAirPullStep > 200.0f) g_optAirPullStep = 45.0f;
+    if (g_optPlayerSpeed < 0.5f || g_optPlayerSpeed > 4.0f) g_optPlayerSpeed = 1.0f;
+    if (g_optVSSpeed < 0.5f || g_optVSSpeed > 4.0f) g_optVSSpeed = 1.0f;
+    if (g_optAnchorRange < 1000.0f || g_optAnchorRange > 8000.0f) g_optAnchorRange = 1200.0f;
+    if (g_optFov < 30.0f || g_optFov > 140.0f) g_optFov = 50.0f;
+    if (g_optHudHideSec < 0.0f || g_optHudHideSec > 10.0f) g_optHudHideSec = 0.0f;
+    if (g_optAirPullStep < 10.0f || g_optAirPullStep > 200.0f) g_optAirPullStep = 30.0f;
     if (g_optShotPower < 1.0f || g_optShotPower > 10.0f) g_optShotPower = 1.0f;
     if (g_optBrightness < 20.0f || g_optBrightness > 160.0f) g_optBrightness = 100.0f;
     if (g_optGamma < 0.50f || g_optGamma > 3.0f) g_optGamma = 1.0f;

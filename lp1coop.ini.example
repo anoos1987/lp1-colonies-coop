@@ -11,22 +11,23 @@ TestLoopback=0
 Pad=0
 
 [options]
-; All options below are editable live from the F8 menu (Tab/F9 = LIGHTING / DISPLAY page) and saved here.
-PlayerSpeed=2.0
-VSSpeed=2.0
-AnchorLength=2400
-Fov=75
-; HUD auto-hide after N seconds without firing (0 = never hide)
-HudHideSec=1.0
-AirPullSpeed=45
+; Defaults are kept close to the original game settings.
+; All options are editable live from the F8 menu (Tab/F9 = LIGHTING / DISPLAY page) and saved here.
+PlayerSpeed=1.0
+VSSpeed=1.0
+AnchorLength=1200
+Fov=50
+; HUD auto-hide after N seconds without firing (0 = never hide, vanilla behavior)
+HudHideSec=0.0
+AirPullSpeed=30
 ShotPower=1.0
 ; 2 = span both monitors during gameplay, 1 = single monitor
 Screens=2
 ; 1 = P1 on right monitor / P2 on left
 SwapScreens=0
-InfiniteAmmo=1
-InfiniteTeng=1
-P2Invuln=1
+InfiniteAmmo=0
+InfiniteTeng=0
+P2Invuln=0
 FriendlyFire=0
 P1InfiniteHP=0
 P1Unaffected=0

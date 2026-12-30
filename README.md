@@ -48,20 +48,23 @@ Two-player **local split-screen co-op for the single-player campaign** on one PC
 > **ملاحظة أمان**: هذا الملف `dinput8.dll` هو مود يعمل بطريقة Proxy/هوكس داخل اللعبة، لذلك قد تظهر تحذيرات من مضاد الفيروسات. الكود المصدري كامل في هذا المستودع ويمكنك بناء الملف بنفسك.
 
 ### قائمة F8 والخيارات (`lp1coop.ini` → `[options]`)
+> الافتراضيات مضبوطة قريبة من إعدادات اللعبة الأصلية (سرعة 1.0، مدى الخطاف 1200، FOV 50، الهود لا يختفي، ذخيرة وطاقة ودم طبيعي).
+> Defaults are kept close to the original game values.
+
 | الخيار في القائمة | مفتاح INI | الافتراضي | المدى |
 |---|---|---|---|
-| Player Speed (x) | `PlayerSpeed` | 2.0 | 0.5 – 4.0 |
-| VS Speed (x) | `VSSpeed` | 2.0 | 0.5 – 4.0 |
-| Anchor Length | `AnchorLength` | 2400 | 1200 – 8000 |
-| FOV (deg) | `Fov` | 75 | 50 – 120 |
-| HUD Hide (sec) | `HudHideSec` | 1.0 | 0 – 10 (0 = لا يختفي) |
-| Air Pull Speed | `AirPullSpeed` | 45 | 20 – 150 |
+| Player Speed (x) | `PlayerSpeed` | 1.0 | 0.5 – 4.0 |
+| VS Speed (x) | `VSSpeed` | 1.0 | 0.5 – 4.0 |
+| Anchor Length | `AnchorLength` | 1200 | 1200 – 8000 |
+| FOV (deg) | `Fov` | 50 | 50 – 120 |
+| HUD Hide (sec) | `HudHideSec` | 0.0 | 0 – 10 (0 = لا يختفي) |
+| Air Pull Speed | `AirPullSpeed` | 30 | 20 – 150 |
 | Shot Power (x) | `ShotPower` | 1.0 | 1.0 – 10.0 |
 | Screen Layout | `Screens` | 2 | 1 أو 2 |
 | Swap Screens | `SwapScreens` | 0 | 0 أو 1 |
-| Infinite Ammo | `InfiniteAmmo` | 1 | 0 أو 1 |
-| Infinite T-ENG | `InfiniteTeng` | 1 | 0 أو 1 |
-| P2 Invulnerable | `P2Invuln` | 1 | 0 أو 1 |
+| Infinite Ammo | `InfiniteAmmo` | 0 | 0 أو 1 |
+| Infinite T-ENG | `InfiniteTeng` | 0 | 0 أو 1 |
+| P2 Invulnerable | `P2Invuln` | 0 | 0 أو 1 |
 | Friendly Fire | `FriendlyFire` | 0 | 0 أو 1 |
 | P1 Infinite HP | `P1InfiniteHP` | 0 | 0 أو 1 (دم لا نهائي مع بقاء تفاعل الضربات) |
 | P1 Unaffected | `P1Unaffected` | 0 | 0 أو 1 (ما يتأثر بأي ضرر أو ارتداد) |
