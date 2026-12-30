@@ -4488,14 +4488,36 @@ static void splitClearStaleVpCam(uint8_t* vp) {
 // Only proven env fields are copied (no camera matrices/regions/flags).
 static int g_vpEnvCopyLogs = 0;
 static int g_splitFovLogs = 0;
+// The engine writes the camera's desired FOV (base 50, or a zoomed value while aiming/scoping) into
+// core+0x24 during camUpdate; we must not overwrite it with a fixed number or aiming/scope zoom breaks.
+// Track each camera's engine FOV and scale it by (g_optFov / 50): with default FOV 50 the scale is 1
+// and engine zoom/scope FOV passes through untouched; custom FOV preserves relative zoom.
+struct FovSlot { uint32_t core; float base; float written; };
+static FovSlot g_fovSlots[8] = {};
 static void splitApplyFovCore(uint32_t core) {
     if (!g_optFov || g_optFov < 10.0f || g_optFov > 150.0f) return;
     if (!splitCameraCoreValid(core)) return;
     float* f = (float*)(uintptr_t)(core + 0x24);
-    if (*f != g_optFov) {
-        if (g_splitFovLogs < 6) { g_splitFovLogs++; logf("split fov: core=%08x camera fov %.2f -> %.2f deg", core, *f, (double)g_optFov); }
-        *f = g_optFov;
+    float cur = *f;
+    if (!(cur > 1.0f) || cur > 179.0f) return;
+    FovSlot* s = nullptr;
+    for (int i = 0; i < 8; i++) if (g_fovSlots[i].core == core) { s = &g_fovSlots[i]; break; }
+    if (!s) {
+        for (int i = 0; i < 8; i++) if (!g_fovSlots[i].core) { s = &g_fovSlots[i]; break; }
+        if (!s) s = &g_fovSlots[0];
+        s->core = core; s->base = cur; s->written = cur; g_splitFovLogs = 0;
+    } else if (fabsf(cur - s->written) > 0.001f) {
+        s->base = cur; // engine changed FOV itself (base change or aiming/scope zoom)
     }
+    float scale = (float)g_optFov / 50.0f;
+    float target = s->base * scale;
+    if (target < 5.0f) target = 5.0f;
+    if (target > 170.0f) target = 170.0f;
+    if (fabsf(cur - target) > 0.001f) {
+        if (g_splitFovLogs < 6) { g_splitFovLogs++; logf("split fov: core=%08x engine fov %.2f -> %.2f deg (base %.2f scale %.2f)", core, cur, target, s->base, scale); }
+        *f = target;
+    }
+    s->written = target;
 }
 static void splitApplyFov(uint32_t sc) {
     if (!g_optFov || !g_splitScreen || !g_activated) return;
