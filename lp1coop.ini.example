@@ -11,11 +11,12 @@ TestLoopback=0
 Pad=0
 
 [options]
-; All options below are editable live from the in-game F8 menu and saved here.
+; All options below are editable live from the F8 menu (Tab/F9 = LIGHTING / DISPLAY page) and saved here.
 PlayerSpeed=2.0
 VSSpeed=2.0
 AnchorLength=2400
 Fov=75
+; HUD auto-hide after N seconds without firing (0 = never hide)
 HudHideSec=1.0
 AirPullSpeed=45
 ShotPower=1.0
@@ -27,3 +28,14 @@ InfiniteAmmo=1
 InfiniteTeng=1
 P2Invuln=1
 FriendlyFire=0
+P1InfiniteHP=0
+P1Unaffected=0
+PullP2Cutscene=1
+LbPullP2=1
+; LIGHTING / DISPLAY page (F8 -> Tab/F9)
+Brightness=100
+Gamma=1.00
+Highlight=100
+WhiteBalance=6500
+; 0 = Low, 1 = Medium, 2 = High
+Hdr=0

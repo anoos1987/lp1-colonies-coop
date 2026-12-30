@@ -1,5 +1,8 @@
 # Support / الدعم
 
+> ⚠️ **تنبيه**: هذا المود تجريبي ومبني بمساعدة الذكاء الاصطناعي، وقد يحتوي على أخطاء (bugs) أو انهيارات أو مشاكل عرض/حفظ. خذ نسخة احتياطية دائماً، وأبلغ عن أي مشكلة مع `lp1coop.log`.
+> This is an experimental AI-assisted mod that may contain bugs, crashes or display/save issues. Always keep backups and report problems with `lp1coop.log`.
+
 ## Help & Troubleshooting / المساعدة وحل المشاكل
 
 Before opening an issue, please check:

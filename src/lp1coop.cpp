@@ -94,15 +94,39 @@ static volatile int g_optInfiniteAmmo = 1;        // keep mags/total ammo topped
 static volatile int g_optInfiniteTeng = 1;        // keep P1 T-ENG full (0 = normal drain)
 static volatile int g_optP2Invuln = 1;            // P2 cannot be damaged (0 = normal health)
 static volatile int g_optFriendlyFire = 0;        // 0 = P1/P2 shots block on each other, 1 = allow FF
+static volatile int g_optP1InfiniteHP = 0;        // P1 infinite health: never loses life, still hit-reacted
+static volatile int g_optP1Unaffected = 0;        // P1 unaffected: ignores damage and all hit reactions/effects
+static volatile int g_optPullP2AfterCut = 1;      // pull P2 next to P1 after every cutscene
+static volatile int g_optLbPullP2 = 1;            // P1 LB button pulls P2 next to P1 (optional)
+static volatile float g_optBrightness = 100.0f;   // display brightness percent (30..150, applied via gamma ramp)
+static volatile float g_optGamma = 1.0f;          // display gamma (>1 = darker midtones, 0.60..3.00)
+static volatile float g_optHighlight = 100.0f;    // highlight limiter percent (40..100; compresses over-bright areas)
+static volatile float g_optWhiteBalance = 6500.0f; // display white balance in Kelvin (lower = warmer/less blue, 3500..9500)
+static volatile int g_optHdrMode = 0;             // engine HDR mode: 0 = Low, 1 = Medium, 2 = High
 static volatile int g_menuOpen = 0;
 static volatile int g_menuSel = 0;
 static volatile int g_menuDirty = 0;
-#define OPT_COUNT 13
+#define OPT_COUNT 22
 static const wchar_t* kMenuNames[OPT_COUNT] = {
     L"Player Speed (x)", L"VS Speed (x)", L"Anchor Length",
     L"FOV (deg)", L"HUD Hide (sec)", L"Air Pull Speed", L"Shot Power (x)", L"Screen Layout",
-    L"Swap Screens", L"Infinite Ammo", L"Infinite T-ENG", L"P2 Invulnerable", L"Friendly Fire"
+    L"Swap Screens", L"Infinite Ammo", L"Infinite T-ENG", L"P2 Invulnerable", L"Friendly Fire",
+    L"P1 Infinite HP", L"P1 Unaffected", L"Pull P2 After Cutscene",
+    L"Brightness (%)", L"Gamma (darken)", L"Highlight Limit (%)", L"White Balance (K)",
+    L"LB Pull P2 (P1)", L"HDR"
 };
+// F8 menu pages: page 0 = main gameplay/co-op options, page 1 = LIGHTING / DISPLAY options in their
+// own panel. Switch pages with Tab or F9 while the menu is open.
+static volatile int g_menuPage = 0;
+#define MENU_MAIN_COUNT 17
+#define MENU_DISPLAY_COUNT 5
+static const int kMainPageMap[MENU_MAIN_COUNT] = { 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,20 };
+static const int kDisplayPageMap[MENU_DISPLAY_COUNT] = { 16,17,18,19,21 };
+static inline int menuPageCount() { return g_menuPage ? MENU_DISPLAY_COUNT : MENU_MAIN_COUNT; }
+static inline int menuOptIndex(int sel) {
+    if (g_menuPage) return kDisplayPageMap[sel % MENU_DISPLAY_COUNT];
+    return kMainPageMap[sel % MENU_MAIN_COUNT];
+}
 static inline int splitVpForSlot(int slot) { return g_optSwapScreens ? (1 - slot) : slot; }
 
 // Allow multiple copies of the game on one PC: rename the sPlanetMain single-instance mutex per process.
@@ -138,7 +162,9 @@ static void ringAdd(const char* s) {
     DWORD tid = GetCurrentThreadId();
     _snprintf_s(dst, 240, _TRUNCATE, "[%8lu t%04lx] %s", (unsigned long)GetTickCount(), (unsigned long)tid, s);
 }
+static void resetScreenGamma();
 static LONG WINAPI lp1CrashFilter(EXCEPTION_POINTERS* ep) {
+    resetScreenGamma(); // never leave the desktop with a custom brightness/gamma ramp after a crash
     DWORD pid = GetCurrentProcessId();
     char path[MAX_PATH];
     // 1) ring buffer + exception info
@@ -299,6 +325,10 @@ static void loadOptionsIni(const char* ini) {
     LD_OPT("HudHideSec", g_optHudHideSec);
     LD_OPT("AirPullSpeed", g_optAirPullStep);
     LD_OPT("ShotPower", g_optShotPower);
+    LD_OPT("Brightness", g_optBrightness);
+    LD_OPT("Gamma", g_optGamma);
+    LD_OPT("Highlight", g_optHighlight);
+    LD_OPT("WhiteBalance", g_optWhiteBalance);
     #undef LD_OPT
     {
         char sb[16]; sb[0]=0;
@@ -314,6 +344,16 @@ static void loadOptionsIni(const char* ini) {
         if (sb[0]) g_optP2Invuln = (atoi(sb) != 0) ? 1 : 0;
         sb[0]=0; GetPrivateProfileStringA("options", "FriendlyFire", "", sb, sizeof(sb), ini);
         if (sb[0]) g_optFriendlyFire = (atoi(sb) != 0) ? 1 : 0;
+        sb[0]=0; GetPrivateProfileStringA("options", "P1InfiniteHP", "", sb, sizeof(sb), ini);
+        if (sb[0]) g_optP1InfiniteHP = (atoi(sb) != 0) ? 1 : 0;
+        sb[0]=0; GetPrivateProfileStringA("options", "P1Unaffected", "", sb, sizeof(sb), ini);
+        if (sb[0]) g_optP1Unaffected = (atoi(sb) != 0) ? 1 : 0;
+        sb[0]=0; GetPrivateProfileStringA("options", "PullP2Cutscene", "", sb, sizeof(sb), ini);
+        if (sb[0]) g_optPullP2AfterCut = (atoi(sb) != 0) ? 1 : 0;
+        sb[0]=0; GetPrivateProfileStringA("options", "LbPullP2", "", sb, sizeof(sb), ini);
+        if (sb[0]) g_optLbPullP2 = (atoi(sb) != 0) ? 1 : 0;
+        sb[0]=0; GetPrivateProfileStringA("options", "Hdr", "", sb, sizeof(sb), ini);
+        if (sb[0]) { int hv = atoi(sb); if (hv >= 0 && hv <= 2) g_optHdrMode = hv; }
     }
     // backward compat: old builds stored [net] Fov=; only use it when [options] Fov is absent
     b[0]=0; GetPrivateProfileStringA("options", "Fov", "", b, sizeof(b), ini);
@@ -328,6 +368,10 @@ static void loadOptionsIni(const char* ini) {
     if (g_optHudHideSec < 0.0f || g_optHudHideSec > 10.0f) g_optHudHideSec = 1.0f;
     if (g_optAirPullStep < 10.0f || g_optAirPullStep > 200.0f) g_optAirPullStep = 45.0f;
     if (g_optShotPower < 1.0f || g_optShotPower > 10.0f) g_optShotPower = 1.0f;
+    if (g_optBrightness < 20.0f || g_optBrightness > 160.0f) g_optBrightness = 100.0f;
+    if (g_optGamma < 0.50f || g_optGamma > 3.0f) g_optGamma = 1.0f;
+    if (g_optHighlight < 30.0f || g_optHighlight > 100.0f) g_optHighlight = 100.0f;
+    if (g_optWhiteBalance < 3000.0f || g_optWhiteBalance > 10000.0f) g_optWhiteBalance = 6500.0f;
 }
 static void saveOptionsIni() {
     if (!g_exeDir[0]) return;
@@ -346,6 +390,84 @@ static void saveOptionsIni() {
     WritePrivateProfileStringA("options", "InfiniteTeng", g_optInfiniteTeng ? "1" : "0", p);
     WritePrivateProfileStringA("options", "P2Invuln", g_optP2Invuln ? "1" : "0", p);
     WritePrivateProfileStringA("options", "FriendlyFire", g_optFriendlyFire ? "1" : "0", p);
+    WritePrivateProfileStringA("options", "P1InfiniteHP", g_optP1InfiniteHP ? "1" : "0", p);
+    WritePrivateProfileStringA("options", "P1Unaffected", g_optP1Unaffected ? "1" : "0", p);
+    WritePrivateProfileStringA("options", "PullP2Cutscene", g_optPullP2AfterCut ? "1" : "0", p);
+    WritePrivateProfileStringA("options", "LbPullP2", g_optLbPullP2 ? "1" : "0", p);
+    WritePrivateProfileStringA("options", "Hdr", g_optHdrMode == 0 ? "0" : (g_optHdrMode == 1 ? "1" : "2"), p);
+    snprintf(v, sizeof(v), "%.0f", (double)g_optBrightness); WritePrivateProfileStringA("options", "Brightness", v, p);
+    snprintf(v, sizeof(v), "%.2f", (double)g_optGamma); WritePrivateProfileStringA("options", "Gamma", v, p);
+    snprintf(v, sizeof(v), "%.0f", (double)g_optHighlight); WritePrivateProfileStringA("options", "Highlight", v, p);
+    snprintf(v, sizeof(v), "%.0f", (double)g_optWhiteBalance); WritePrivateProfileStringA("options", "WhiteBalance", v, p);
+}
+// ---- display brightness / gamma (F8) via per-monitor GDI gamma ramps ----
+// Game runs windowed borderless; D3D9 gamma is ignored in windowed mode, so adjust the display LUT of
+// every monitor directly. Brightness multiplies the ramp, gamma>1 darkens midtones. Identity ramp
+// (brightness=100, gamma=1) and WM_DESTROY/crash restore the desktop to normal.
+static int g_gammaActive = 0;
+static int g_gammaLogs = 0;
+static BOOL CALLBACK gammaMonProc(HMONITOR hm, HDC, LPRECT, LPARAM lp) {
+    MONITORINFOEXW mi; memset(&mi, 0, sizeof(mi)); mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(hm, (MONITORINFO*)&mi)) return TRUE;
+    HDC dc = CreateDCW(L"DISPLAY", mi.szDevice, nullptr, nullptr);
+    if (dc) {
+        BOOL ok = SetDeviceGammaRamp(dc, (LPVOID)lp);
+        if (g_gammaLogs < 8) {
+            g_gammaLogs++;
+            logf("gamma ramp: monitor %ws %s", mi.szDevice, ok ? "ok" : "failed");
+        }
+        DeleteDC(dc);
+    }
+    return TRUE;
+}
+static void pushGammaRamp(float brightnessPct, float gamma, float highlightPct, float wbKelvin, const char* why) {
+    WORD ramp[3][256];
+    float br = brightnessPct / 100.0f;
+    if (gamma < 0.3f) gamma = 0.3f;
+    if (gamma > 4.0f) gamma = 4.0f;
+    float hl = highlightPct / 100.0f;
+    if (hl < 0.30f) hl = 0.30f;
+    if (hl > 1.0f) hl = 1.0f;
+    // White balance: relative channel gains around 6500 K (lower K = warmer / less blue, higher = cooler).
+    float t = (wbKelvin - 6500.0f) / 2500.0f;
+    if (t < -1.2f) t = -1.2f;
+    if (t > 1.2f) t = 1.2f;
+    float rGain = 1.0f - 0.12f * t;
+    float gGain = 1.0f; // keep green neutral
+    float bGain = 1.0f + 0.16f * t;
+    for (int i = 0; i < 256; i++) {
+        float v = (float)i / 255.0f;
+        if (gamma != 1.0f) v = powf(v, gamma);
+        v *= br;
+        // Highlight limiter: above the knee, compress linearly toward the requested white ceiling
+        // instead of hard-clipping, so blown-out areas get dimmer without crushing the midtones.
+        if (hl < 0.999f) {
+            const float knee = 0.55f;
+            if (v > knee) v = knee + (v - knee) * ((hl - knee) / (1.0f - knee));
+        }
+        float ch[3] = { v * rGain, v * gGain, v * bGain };
+        for (int c = 0; c < 3; c++) {
+            float x = ch[c];
+            if (x < 0.0f) x = 0.0f;
+            if (x > 1.0f) x = 1.0f;
+            ramp[c][i] = (WORD)(x * 65535.0f + 0.9f);
+        }
+    }
+    g_gammaActive = (brightnessPct != 100.0f || gamma != 1.0f || hl != 1.0f || wbKelvin != 6500.0f);
+    g_gammaLogs = 0;
+    logf("gamma: apply brightness=%.0f%% gamma=%.2f highlight=%.0f%% wb=%.0fK (%s)", (double)brightnessPct, (double)gamma, (double)highlightPct, (double)wbKelvin, why);
+    EnumDisplayMonitors(nullptr, nullptr, gammaMonProc, (LPARAM)&ramp[0][0]);
+}
+static void applyScreenGamma() {
+    pushGammaRamp((float)g_optBrightness, (float)g_optGamma, (float)g_optHighlight, (float)g_optWhiteBalance, "options");
+}
+static void resetScreenGamma() {
+    if (!g_gammaActive) return;
+    pushGammaRamp(100.0f, 1.0f, 100.0f, 6500.0f, "restore");
+}
+static void maybeReapplyGamma(const char* why) {
+    if ((float)g_optBrightness != 100.0f || (float)g_optGamma != 1.0f || (float)g_optHighlight != 100.0f || (float)g_optWhiteBalance != 6500.0f)
+        pushGammaRamp((float)g_optBrightness, (float)g_optGamma, (float)g_optHighlight, (float)g_optWhiteBalance, why);
 }
 static void clampOpt(int i, int dir) {
     float d = (float)dir;
@@ -363,7 +485,17 @@ static void clampOpt(int i, int dir) {
         case 10: g_optInfiniteTeng = g_optInfiniteTeng ? 0 : 1; break;
         case 11: g_optP2Invuln = g_optP2Invuln ? 0 : 1; break;
         case 12: g_optFriendlyFire = g_optFriendlyFire ? 0 : 1; break;
+        case 13: g_optP1InfiniteHP = g_optP1InfiniteHP ? 0 : 1; break;
+        case 14: g_optP1Unaffected = g_optP1Unaffected ? 0 : 1; break;
+        case 15: g_optPullP2AfterCut = g_optPullP2AfterCut ? 0 : 1; break;
+        case 16: { float v = g_optBrightness + d * 5.0f; if (v < 30.0f) v = 30.0f; if (v > 150.0f) v = 150.0f; g_optBrightness = v; break; }
+        case 17: { float v = g_optGamma + d * 0.05f; if (v < 0.60f) v = 0.60f; if (v > 3.00f) v = 3.00f; g_optGamma = v; break; }
+        case 18: { float v = g_optHighlight + d * 5.0f; if (v < 40.0f) v = 40.0f; if (v > 100.0f) v = 100.0f; g_optHighlight = v; break; }
+        case 19: { float v = g_optWhiteBalance + d * 250.0f; if (v < 3500.0f) v = 3500.0f; if (v > 9500.0f) v = 9500.0f; g_optWhiteBalance = v; break; }
+        case 20: g_optLbPullP2 = g_optLbPullP2 ? 0 : 1; break;
+        case 21: g_optHdrMode = (g_optHdrMode + 1) % 3; break;
     }
+    if (i >= 16) applyScreenGamma();
     g_menuDirty = 1;
     saveOptionsIni();
 }
@@ -382,6 +514,15 @@ static void optValueText(int i, wchar_t* out, int n) {
         case 10: swprintf_s(out, n, g_optInfiniteTeng ? L"on" : L"off"); break;
         case 11: swprintf_s(out, n, g_optP2Invuln ? L"on" : L"off"); break;
         case 12: swprintf_s(out, n, g_optFriendlyFire ? L"on" : L"off"); break;
+        case 13: swprintf_s(out, n, g_optP1InfiniteHP ? L"on" : L"off"); break;
+        case 14: swprintf_s(out, n, g_optP1Unaffected ? L"on" : L"off"); break;
+        case 15: swprintf_s(out, n, g_optPullP2AfterCut ? L"on" : L"off"); break;
+        case 16: swprintf_s(out, n, L"%.0f%%", (double)g_optBrightness); break;
+        case 17: swprintf_s(out, n, L"%.2f", (double)g_optGamma); break;
+        case 18: swprintf_s(out, n, L"%.0f%%", (double)g_optHighlight); break;
+        case 19: swprintf_s(out, n, L"%.0f K", (double)g_optWhiteBalance); break;
+        case 20: swprintf_s(out, n, g_optLbPullP2 ? L"on" : L"off"); break;
+        case 21: swprintf_s(out, n, g_optHdrMode == 2 ? L"High" : (g_optHdrMode == 1 ? L"Medium" : L"Low")); break;
         default: out[0] = 0;
     }
 }
@@ -397,19 +538,23 @@ static LRESULT CALLBACK menuProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
         HFONT old = (HFONT)SelectObject(dc, font);
         RECT rt = { 24, 18, rc.right - 24, 60 };
-        SetTextColor(dc, RGB(120, 230, 255));
-        DrawTextW(dc, L"LP1 CO-OP OPTIONS  (F8: close)", -1, &rt, DT_LEFT | DT_SINGLELINE);
-        for (int i = 0; i < OPT_COUNT; i++) {
+        SetTextColor(dc, g_menuPage ? RGB(255, 215, 94) : RGB(120, 230, 255));
+        DrawTextW(dc, g_menuPage ? L"LP1 CO-OP OPTIONS — LIGHTING / DISPLAY  (F8: close)"
+                                : L"LP1 CO-OP OPTIONS — MAIN  (F8: close)", -1, &rt, DT_LEFT | DT_SINGLELINE);
+        int pc = menuPageCount();
+        for (int i = 0; i < pc; i++) {
+            int oi = menuOptIndex(i);
             wchar_t line[128], val[32];
-            optValueText(i, val, 32);
-            swprintf_s(line, 128, L"%s%-18s   %s", (i == g_menuSel) ? L"> " : L"  ", kMenuNames[i], val);
+            optValueText(oi, val, 32);
+            swprintf_s(line, 128, L"%s%-18s   %s", (i == g_menuSel) ? L"> " : L"  ", kMenuNames[oi], val);
             RECT r = { 24, 56 + i * 34, rc.right - 24, 90 + i * 34 };
             SetTextColor(dc, (i == g_menuSel) ? RGB(255, 230, 90) : RGB(235, 240, 245));
             DrawTextW(dc, line, -1, &r, DT_LEFT | DT_SINGLELINE);
         }
         RECT rf = { 24, rc.bottom - 40, rc.right - 24, rc.bottom - 10 };
         SetTextColor(dc, RGB(150, 170, 185));
-        DrawTextW(dc, L"Up/Down: select   Left/Right: change   Saved to lp1coop.ini", -1, &rf, DT_LEFT | DT_SINGLELINE);
+        DrawTextW(dc, g_menuPage ? L"Up/Down: select   Left/Right: change   Tab/F9: Main options"
+                                 : L"Up/Down: select   Left/Right: change   Tab/F9: Lighting options", -1, &rf, DT_LEFT | DT_SINGLELINE);
         SelectObject(dc, old); DeleteObject(font);
         EndPaint(h, &ps);
         return 0;
@@ -422,32 +567,44 @@ static DWORD WINAPI menuThread(LPVOID) {
     wc.lpfnWndProc = menuProc; wc.hInstance = GetModuleHandleA(NULL);
     wc.lpszClassName = L"LP1CoopMenu"; wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     RegisterClassW(&wc);
-    const int W = 680, H = 610;
+    const int W = 680;
     HWND hm[2] = { nullptr, nullptr };
     int nmon = GetSystemMetrics(SM_CMONITORS);
     int nm = (nmon >= 2) ? 2 : 1;
     for (int i = 0; i < nm; i++) {
         hm[i] = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-            L"LP1CoopMenu", L"", WS_POPUP, 0, 0, W, H, NULL, NULL, wc.hInstance, NULL);
+            L"LP1CoopMenu", L"", WS_POPUP, 0, 0, W, 100, NULL, NULL, wc.hInstance, NULL);
         if (hm[i]) SetLayeredWindowAttributes(hm[i], 0, 240, LWA_ALPHA);
     }
     if (!hm[0]) return 0;
+    if ((float)g_optBrightness != 100.0f || (float)g_optGamma != 1.0f || (float)g_optHighlight != 100.0f || (float)g_optWhiteBalance != 6500.0f) applyScreenGamma();
     RECT mr = { 0, 0, 0, 0 };
     if (nm > 1) getSecondaryMonitorRect(&mr);
-    bool shown = false, prevF8 = false, prevUp = false, prevDown = false, prevLeft = false, prevRight = false;
+    bool shown = false, prevF8 = false, prevUp = false, prevDown = false, prevLeft = false, prevRight = false, prevTab = false, prevF9 = false;
+    int shownPage = -1;
     while (true) {
         auto downKey = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
         bool f8 = downKey(VK_F8);
         if (f8 && !prevF8) { g_menuOpen = g_menuOpen ? 0 : 1; g_menuDirty = 1; }
         prevF8 = f8;
         if (g_menuOpen) {
+            bool tab = downKey(VK_TAB), f9 = downKey(VK_F9);
+            if ((tab && !prevTab) || (f9 && !prevF9)) {
+                g_menuPage = g_menuPage ? 0 : 1;
+                g_menuSel = 0;
+                g_menuDirty = 1;
+            }
+            prevTab = tab; prevF9 = f9;
+            int pc = menuPageCount();
+            if (g_menuSel >= pc) g_menuSel = 0;
             bool up = downKey(VK_UP), dn = downKey(VK_DOWN), lf = downKey(VK_LEFT), rt = downKey(VK_RIGHT);
-            if (up && !prevUp) { g_menuSel = (g_menuSel + OPT_COUNT - 1) % OPT_COUNT; g_menuDirty = 1; }
-            if (dn && !prevDown) { g_menuSel = (g_menuSel + 1) % OPT_COUNT; g_menuDirty = 1; }
-            if (lf && !prevLeft) clampOpt(g_menuSel, -1);
-            if (rt && !prevRight) clampOpt(g_menuSel, +1);
+            if (up && !prevUp) { g_menuSel = (g_menuSel + pc - 1) % pc; g_menuDirty = 1; }
+            if (dn && !prevDown) { g_menuSel = (g_menuSel + 1) % pc; g_menuDirty = 1; }
+            if (lf && !prevLeft) clampOpt(menuOptIndex(g_menuSel), -1);
+            if (rt && !prevRight) clampOpt(menuOptIndex(g_menuSel), +1);
             prevUp = up; prevDown = dn; prevLeft = lf; prevRight = rt;
-            if (!shown) {
+            int H = 56 + pc * 34 + 70;
+            if (!shown || shownPage != g_menuPage) {
                 int x = (GetSystemMetrics(SM_CXSCREEN) - W) / 2;
                 int y = (GetSystemMetrics(SM_CYSCREEN) - H) / 2 - 80;
                 SetWindowPos(hm[0], HWND_TOPMOST, x, y, W, H, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -457,17 +614,17 @@ static DWORD WINAPI menuThread(LPVOID) {
                     SetWindowPos(hm[1], HWND_TOPMOST, mr.left + (sw - W) / 2, mr.top + (sh - H) / 2, W, H, SWP_NOACTIVATE | SWP_SHOWWINDOW);
                     ShowWindow(hm[1], SW_SHOWNOACTIVATE);
                 }
-                shown = true; g_menuDirty = 1;
+                shown = true; shownPage = g_menuPage; g_menuDirty = 1;
             }
             if (g_menuDirty) {
                 g_menuDirty = 0;
                 for (int i = 0; i < nm; i++) if (hm[i]) { InvalidateRect(hm[i], nullptr, FALSE); UpdateWindow(hm[i]); }
             }
         } else {
-            prevUp = prevDown = prevLeft = prevRight = false;
+            prevUp = prevDown = prevLeft = prevRight = prevTab = prevF9 = false;
             if (shown) {
                 for (int i = 0; i < nm; i++) if (hm[i]) ShowWindow(hm[i], SW_HIDE);
-                shown = false;
+                shown = false; shownPage = -1;
             }
         }
         Sleep(25);
@@ -534,11 +691,14 @@ static bool ptrReadable4(uint32_t va) { return ptrReadableRange(va, 4); }
 // In-engine cutscene/demo flag (sPlanetMain+0x103B0 bit 0x8000000). During a cutscene the engine
 // owns the viewport/camera setup (cinematic camera, letterbox); forcing the split viewports/cameras
 // or the split FOV over it prevents the cutscene from showing. Leave the engine's setup alone then.
+static volatile int g_cutSeen = 0; // set whenever the cutscene flag is observed (used to detect its end)
 static bool splitCutsceneActive() {
     if (!g_splitScreen) return false;
     uint32_t sm = *(uint32_t*)(A(GA.mainGlobal));
     if (sm < 0x10000u || !ptrReadableRange(sm + 0x103b0, 4)) return false;
-    return (*(uint32_t*)(uintptr_t)(sm + 0x103b0) & 0x8000000u) != 0;
+    bool cut = (*(uint32_t*)(uintptr_t)(sm + 0x103b0) & 0x8000000u) != 0;
+    if (cut) g_cutSeen = 1;
+    return cut;
 }
 // Full-screen engine menus/overlays (pause menu, mission failed / result / intermission screens, hint
 // page): these draw one native 1920x1080 frame, not the split gameplay view. sPlanetMain+0x103B4 bit
@@ -667,6 +827,25 @@ static bool objectRefsPlayerChar(uint32_t obj, uint32_t* outHit) {
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
     return false;
+}
+// Resolve the player that caused a hit. Straight attacker chain first (melee/VS/direct unit), then
+// fall back to scanning shell/effect objects for a direct reference to P1/P2 (bullets/grenades pass
+// a shell object whose owner chain the generic walker can miss). Used by friendly-fire, shot power
+// and hit logging so normal gunfire is attributed to the right player in every case.
+static uint32_t resolvePlayerAttacker(uint32_t raw) {
+    uint32_t own = resolveAttackerOwner(raw);
+    if (own) return own;
+    if (raw && isShellOrEffect(raw)) {
+        uint32_t hit = 0;
+        if (objectRefsPlayerChar(raw, &hit)) return hit;
+    }
+    if (raw) {
+        uint32_t a = readU32Safe(raw + 0x1a14);
+        if (isPlayerChar(a)) return a;
+        uint32_t b = readU32Safe(raw + 0x18);
+        if (isPlayerChar(b)) return b;
+    }
+    return 0;
 }
 static int g_splitFfLogs = 0, g_splitFfUnresLogs = 0;
 // Split-screen friendly-fire gate shared by the hit wrapper 0x681740 and damageCore 0x6809a0.
@@ -3034,6 +3213,8 @@ static void markShotFromWeapon(void* wpv) {
 typedef void (__fastcall *fn_hudDraw)(void* self, void* edx, void* ctx);
 static fn_hudDraw orig_hudDraw = nullptr;
 static int g_hudGateLogs = 0;
+static int g_hudState[2] = { -1, -1 };
+static int g_hudStateLogs = 0;
 static void __fastcall hkHudDraw(void* self, void* edx, void* ctx) {
     (void)edx;
     if (g_splitScreen && splitCutsceneActive()) return;
@@ -3049,6 +3230,7 @@ static void __fastcall hkHudDraw(void* self, void* edx, void* ctx) {
                 if (parent == p0 || parent == p1) {
                     // Each player's HUD follows its assigned viewport index (p+0xb8), which tick()
                     // sets from splitVpForSlot() so the F8 Swap Screens option keeps HUD with its view.
+                    int pi = (parent == p1) ? 1 : 0;
                     uint32_t wantVp = *(uint8_t*)(uintptr_t)(parent + 0xb8);
                     if (g_curVpIdx != wantVp) {
                         skip = true;
@@ -3057,11 +3239,17 @@ static void __fastcall hkHudDraw(void* self, void* edx, void* ctx) {
                             logf("split hud gate: skip hud=%08x parent=%08x during vp=%u want=%u", hud, parent, g_curVpIdx, wantVp);
                         }
                     } else {
-                        int pi = (parent == p1) ? 1 : 0;
                         DWORD now = GetTickCount();
                         if (g_lastShotMs[pi] == 0) g_lastShotMs[pi] = now;
                         float hs = g_optHudHideSec;
                         if (hs > 0.01f && (DWORD)(now - g_lastShotMs[pi]) > (DWORD)(hs * 1000.0f + 0.5f)) skip = true;
+                        int st = skip ? 0 : 1;
+                        if (g_hudState[pi] != st && g_hudStateLogs < 40) {
+                            g_hudStateLogs++;
+                            g_hudState[pi] = st;
+                            logf("hud p%d: %s (age=%lu ms hs=%.1f)", pi, skip ? "hide" : "show",
+                                 (unsigned long)(now - g_lastShotMs[pi]), (double)hs);
+                        }
                     }
                 }
             }
@@ -4228,30 +4416,32 @@ static void applyCharTuning(uint32_t ch) {
             float* rc = (float*)A(0xc2e87c);
             if (fabsf(*rc - g_optAnchorRange) > 0.5f) { float nv = g_optAnchorRange; hot_PatchBytes(0xc2e87c, &nv, 4); }
         }
-        // Infinite ammo, no reload: keep each weapon's total ammo (wp+0x1984) at its max
-        // (param=wp+0x1a04, max total=param+0x34) AND keep the clip (wp+0x1982) topped to the
-        // clip size (param+0x32) so it never empties and never enters reload.
-        if (g_optInfiniteAmmo) {
-            for (int slot = 0; slot < 8; slot++) {
-                uint32_t wp = *(uint32_t*)(uintptr_t)(ch + 0xdb0 + slot * 4);
-                if (wp < 0x10000u) continue;
-                // Validate the slot before dereferencing: during Results/Continue transitions a slot
-                // can briefly hold garbage (e.g. float 1.0 = 0x3f800000) and faulted the tick loop.
-                if (!ptrReadableRange(wp + 0x1980, 0x88)) continue;
-                uint32_t wvt = *(uint32_t*)(uintptr_t)wp;
-                if ((wvt & 0xfff00000u) != 0x00b00000u) continue; // real weapon vtable
-                uint32_t par = *(uint32_t*)(uintptr_t)(wp + 0x1a04);
-                if (par < 0x10000u || !ptrReadableRange(par + 0x30, 12)) continue;
-                int16_t cap = *(int16_t*)(uintptr_t)(par + 0x34);
-                if (cap <= 0 || cap > 60000) continue; // negative cap = infinite weapon (anchor)
-                uint16_t cur = *(uint16_t*)(uintptr_t)(wp + 0x1984);
+        // Weapon pass: (1) detect a real shot for the HUD auto-hide timer from ammo/clip dropping below
+        // max (works for every weapon and both players, independent of the shot-function hooks), and
+        // (2) Infinite ammo: keep total ammo (wp+0x1984) and clip (wp+0x1982) topped up.
+        int myPidx = (ch == g_char0) ? 0 : ((ch == g_char1) ? 1 : -1);
+        for (int slot = 0; slot < 8; slot++) {
+            uint32_t wp = *(uint32_t*)(uintptr_t)(ch + 0xdb0 + slot * 4);
+            if (wp < 0x10000u) continue;
+            // Validate the slot before dereferencing: during Results/Continue transitions a slot
+            // can briefly hold garbage (e.g. float 1.0 = 0x3f800000) and faulted the tick loop.
+            if (!ptrReadableRange(wp + 0x1980, 0x88)) continue;
+            uint32_t wvt = *(uint32_t*)(uintptr_t)wp;
+            if ((wvt & 0xfff00000u) != 0x00b00000u) continue; // real weapon vtable
+            uint32_t par = *(uint32_t*)(uintptr_t)(wp + 0x1a04);
+            if (par < 0x10000u || !ptrReadableRange(par + 0x30, 12)) continue;
+            int16_t cap = *(int16_t*)(uintptr_t)(par + 0x34);
+            if (cap <= 0 || cap > 60000) continue; // negative cap = infinite weapon (anchor)
+            uint16_t cur = *(uint16_t*)(uintptr_t)(wp + 0x1984);
+            uint16_t clipCap = *(uint16_t*)(uintptr_t)(par + 0x32);
+            bool clipValid = (clipCap > 0 && clipCap < 60000);
+            uint16_t clip = clipValid ? *(uint16_t*)(uintptr_t)(wp + 0x1982) : clipCap;
+            if (myPidx >= 0 && ((int)cur < (int)cap || (clipValid && clip < clipCap))) {
+                g_lastShotMs[myPidx] = GetTickCount();
+            }
+            if (g_optInfiniteAmmo) {
                 if ((int)cur < (int)cap) *(uint16_t*)(uintptr_t)(wp + 0x1984) = (uint16_t)cap;
-                // Keep magazine full so the weapon never runs dry / never reloads.
-                uint16_t clipCap = *(uint16_t*)(uintptr_t)(par + 0x32);
-                if (clipCap > 0 && clipCap < 60000) {
-                    uint16_t clip = *(uint16_t*)(uintptr_t)(wp + 0x1982);
-                    if (clip < clipCap) *(uint16_t*)(uintptr_t)(wp + 0x1982) = clipCap;
-                }
+                if (clipValid && clip < clipCap) *(uint16_t*)(uintptr_t)(wp + 0x1982) = clipCap;
             }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
@@ -4345,7 +4535,9 @@ static void splitCopyVpEnv(uint32_t sc) {
 
 static void splitApplyViewports(uint32_t sc, const char* where) {
     if (!g_splitScreen || !g_activated) return;
-    if (splitCutsceneActive() || splitMenuActive()) return; // engine owns viewports/camera during cutscenes and full-screen menus
+    // Full-screen menus (pause/results/hints): leave the engine's viewports alone. A cutscene can also
+    // carry the menu freeze bits, so check the cutscene flag first (handled below as fullscreen vp0).
+    if (!splitCutsceneActive() && splitMenuActive()) return;
     if (sc < 0x10000u || !ptrReadableRange(sc, 0x2b50)) return;
     // Resolve the LIVE camera cores from the area/player slots every frame. Cached g_cam0/g_cam1 go stale
     // as soon as the engine tears down a stage, so they must never be fed back into a viewport.
@@ -4360,6 +4552,27 @@ static void splitApplyViewports(uint32_t sc, const char* where) {
     uint32_t core1 = (cam1 && ptrReadableRange(cam1, 0x48)) ? *(uint32_t*)(uintptr_t)(cam1 + 0x40) : 0;
     bool ok0 = splitCameraCoreValid(core0);
     bool ok1 = splitCameraCoreValid(core1);
+    // Mid-mission cutscene: the engine plays the cinematic through P1's camera controller, but the
+    // viewports are still left in split mode (vp0 mode 4 / vp1 mode 5), so the cutscene would render
+    // only in the left half while the right half keeps showing P2's gameplay camera. Restore a single
+    // fullscreen viewport 0 (mode 0, full region) with P1's cinematic camera and hide vp1, so the
+    // cutscene shows as one native 1920x1080 frame (then mirrored to the second monitor by wndThread).
+    if (splitCutsceneActive()) {
+        uint32_t vpFlagsCut = *(uint32_t*)(vp0 + 0x0c) | 0x497u;
+        if (ok0) {
+            *(uint32_t*)(vp0 + 0x04) = core0;
+            *(uint32_t*)(vp0 + 0x0c) = vpFlagsCut;
+            *(uint8_t*)(vp0 + 0x10) = 1;     // visible
+            *(uint8_t*)(vp0 + 0x13) = 0;     // mode 0 = fullscreen
+        }
+        *(uint8_t*)(vp1 + 0x10) = 0;         // hide the second split viewport during the cutscene
+        static int cutVpLogs = 0;
+        if (cutVpLogs < 8) {
+            cutVpLogs++;
+            logf("split cutscene vp: vp0 fullscreen ok0=%d cam0=%08x core0=%08x vp1 hidden", (int)ok0, cam0, core0);
+        }
+        return;
+    }
     // F8 "Swap Screens": show P2's camera on the left monitor (vp0) and P1's on the right (vp1).
     if (g_optSwapScreens) { uint32_t tc = core0; core0 = core1; core1 = tc; bool tk = ok0; ok0 = ok1; ok1 = tk; }
     if (g_splitVpLogs < 12) {
@@ -4423,9 +4636,28 @@ static void __fastcall hkCamUpdate(void* self, void* edx) {
     }
 }
 
+static DWORD g_pullP2At = 0; // after a cutscene ends, when to pull P2 next to P1 (0 = none)
+static int g_hdrApplied = -1;
+// Apply engine HDR level live: sRender->setHDR (0x4320d0) takes 0=Low, 1=Medium, 3=High and requires the
+// matching capability bit in sRender+0x1b1d0 (bit0 Low, bit2 Medium, bit1 High). Doing it through the
+// engine's own setter sets the pending 0x40 flag at +0x1b1d4 so the renderer switches cleanly.
+static void applyHdrMode(int uiMode) {
+    uint32_t sr = readU32Safe(0xd2830c);
+    if (sr < 0x10000u || !ptrReadableRange(sr + 0x1b1d0, 0x10)) { logf("hdr: sRender not readable sr=%08x", sr); return; }
+    int gv = (uiMode == 2) ? 3 : (uiMode == 1 ? 1 : 0);
+    uint32_t need = (uiMode == 2) ? 2u : (uiMode == 1 ? 4u : 1u);
+    uint32_t caps = *(uint32_t*)(uintptr_t)(sr + 0x1b1d0);
+    if (!(caps & need)) { caps |= need; *(uint32_t*)(uintptr_t)(sr + 0x1b1d0) = caps; }
+    uint32_t before = *(uint32_t*)(uintptr_t)(sr + 0x1b1d8);
+    typedef void (__thiscall *fn_setHdr)(void*, int);
+    ((fn_setHdr)A(0x4320d0))((void*)(uintptr_t)sr, gv);
+    uint32_t after = *(uint32_t*)(uintptr_t)(sr + 0x1b1d8);
+    logf("hdr: mode=%d game=%d caps=%x hdr %u -> %u (sr=%08x)", uiMode, gv, caps, before, after, sr);
+}
 static void resetStageCoopState() {
     g_activated = 0; g_ctrl1 = 0; g_char1 = 0; g_char0 = 0; g_ctrl0 = 0; g_cam0 = 0; g_cam1 = 0;
     g_splitP2Creating = false; g_splitCamCfgDone = 0;
+    g_pullP2At = 0; g_cutSeen = 0;
     g_localDown = 0; g_remoteDown = 0; g_spectating = 0; g_bothDownTimer = 0;
     g_ckptPending = 0; g_peerRevivePending = 0; g_peerReviveSeq = 0;
     g_cutLeaderId = 0; g_cutWasLocal = 0; g_cutNeutralRemote = 0; g_cutCooldownUntil = 0;
@@ -4461,6 +4693,21 @@ static void tick() {
     uint32_t ctrl0 = *(uint32_t*)(p0 + 0x160);
     uint32_t ch0 = (ctrl0 && ptrReadable4(ctrl0 + 0x30)) ? *(uint32_t*)(ctrl0 + 0x30) : 0;
     DWORD nowMs = GetTickCount();
+    // Cutscene end detection: g_cutSeen is set whenever splitCutsceneActive() observed the flag (tick
+    // or wndThread). When it clears, schedule pulling P2 next to P1 so cutscene repositioning of P1
+    // doesn't leave P2 behind far away.
+    if (g_optHdrMode != g_hdrApplied) {
+        applyHdrMode(g_optHdrMode);
+        g_hdrApplied = g_optHdrMode;
+    }
+    bool cutNow = splitCutsceneActive();
+    if (g_cutSeen && !cutNow) {
+        g_cutSeen = 0;
+        if (g_optPullP2AfterCut) {
+            g_pullP2At = nowMs + 500;
+            logf("cutscene ended: P2 pull scheduled (+500 ms)");
+        }
+    }
     bool moved = false;
     // Stage reload / Retry / cutscene-skip stage recompute: the game swaps chapter/cPlayer/char
     // pointers (and may swap them back a moment later while tearing its temporary objects down).
@@ -4505,6 +4752,15 @@ static void tick() {
         __try {
             float tmax = *(float*)(uintptr_t)(ch0 + 0x1220);
             if (tmax > 0.01f && tmax < 1.0e7f) *(float*)(uintptr_t)(ch0 + 0x1224) = tmax;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    // F8 P1 Infinite HP / P1 Unaffected: pin P1 life at max and clear death/down flags every tick so
+    // scripted or non-damageCore life loss can never down him either.
+    if (g_optP1InfiniteHP || g_optP1Unaffected) {
+        __try {
+            float lmax = *(float*)(uintptr_t)(ch0 + 0x1214);
+            if (lmax > 0.01f && lmax < 1.0e7f) *(float*)(uintptr_t)(ch0 + 0x1218) = lmax;
+            clearDeathFlags(ch0);
         } __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
 
@@ -4602,6 +4858,46 @@ static void tick() {
             return;
         }
         if (g_char1 != ch1) g_char1 = ch1;
+        // Optional LB pull (P1 pad LB): press LB to pull P2 next to P1 immediately.
+        // PlPad is embedded at cPlayer+0xc0; its held button mask 0 is at p+0xc8 (p+0xcc = edges).
+        if (g_splitScreen) {
+            static uint32_t s_lbPrev = 0;
+            static int s_lbDbg = 0;
+            if (g_optLbPullP2) {
+                if (ptrReadableRange(p0 + 0xc8, 4)) {
+                    static uint32_t s_lbLastM0 = 0;
+                    uint32_t m0 = *(uint32_t*)(uintptr_t)(p0 + 0xc8);
+                    uint32_t lb = (m0 & 0x00020000u) ? 1u : 0u;
+                    if (lb && !s_lbPrev) {
+                        teleportNextTo(ch1, ch0, 200.0f);
+                        restorePlayerChar(ch1);
+                        logf("LB pull: P2 pulled next to P1 (m0=%08x)", m0);
+                    }
+                    if (m0 != s_lbLastM0 && m0 != 0 && s_lbDbg < 30) {
+                        s_lbDbg++;
+                        logf("pad P1 m0=%08x", m0);
+                    }
+                    s_lbLastM0 = m0;
+                    s_lbPrev = lb;
+                } else {
+                    s_lbPrev = 0;
+                }
+            } else {
+                s_lbPrev = 0;
+            }
+        }
+        // After a cutscene: pull P2 (ch1) to P1's current position/orientation (offset slightly right).
+        if (g_pullP2At && (int32_t)(nowMs - g_pullP2At) >= 0) {
+            if (charPtrOk(ch0) && charPtrOk(ch1)) {
+                teleportNextTo(ch1, ch0, 200.0f);
+                restorePlayerChar(ch1);
+                resetVoidGuards();
+                g_pullP2At = 0;
+                logf("cutscene end: P2 pulled next to P1 (ch1=%08x -> ch0=%08x)", ch1, ch0);
+            } else if ((int32_t)(nowMs - g_pullP2At) > 4000) {
+                g_pullP2At = 0;
+            }
+        }
         if (*(uint32_t*)(p1 + 0xc4) != 1) *(uint32_t*)(p1 + 0xc4) = 1;
         *(uint8_t*)(g_ctrl1 + 0x29d) = 1;
         if (g_splitScreen) {
@@ -4824,12 +5120,14 @@ static int g_splitNonPlayerHitLogs = 0;
 static void __fastcall hkCharHit(void* self, void* edx, int a1, int a2, int a3) {
     (void)edx;
     uint32_t victim = (uint32_t)(uintptr_t)self;
+    // F8 P1 Unaffected: ignore the entire hit wrapper (no damage, no stagger/knockback, no hit flash).
+    if (g_activated && victim == g_char0 && g_optP1Unaffected) return;
     if (splitIsFriendlyHit(victim, (uint32_t)a3, "hit")) {
         g_splitHitBlocks++;
         return;
     }
     if (g_splitScreen && g_activated && !isPlayerChar(victim) && g_splitNonPlayerHitLogs < 60) {
-        uint32_t own = resolveAttackerOwner((uint32_t)a3);
+        uint32_t own = resolvePlayerAttacker((uint32_t)a3);
         if (own && isPlayerChar(own)) {
             g_splitNonPlayerHitLogs++;
             float life = 0.0f, lmax = 0.0f;
@@ -4879,6 +5177,9 @@ static int __fastcall hkDamageCore(void* self, void* edx, int a1, int a2, int a3
     uint32_t victim = (uint32_t)(uintptr_t)self;
     uint32_t attacker = (uint32_t)a3;
     if (g_activated && isPlayerChar(victim)) {
+        // F8 P1 options: Infinite HP keeps P1 alive (no life loss) while hit reactions still play;
+        // Unaffected also blocks hit reactions in hkCharHit.
+        if (victim == g_char0 && (g_optP1InfiniteHP || g_optP1Unaffected)) return 0;
         // Player 2 is only "extra guns": invulnerable. In the host copy char1 (P2 puppet) is protected;
         // in the client copy both characters are protected (host P1's real damage lives in the host copy).
         bool hostRole = isHostRole();
@@ -4994,8 +5295,17 @@ static int __fastcall hkDamageCore(void* self, void* edx, int a1, int a2, int a3
     }
     bool scaleShot = false;
     if (g_splitScreen && g_activated && g_optShotPower > 1.0001f && !isPlayerChar(victim)) {
-        uint32_t own = resolveAttackerOwner(attacker);
-        if (own && isPlayerChar(own)) scaleShot = true;
+        uint32_t own = resolvePlayerAttacker(attacker);
+        if (own && isPlayerChar(own)) {
+            scaleShot = true;
+            if (g_shotPowerLogs < 6) {
+                g_shotPowerLogs++;
+                logf("shot power armed: victim=%08x raw=%08x rawvt=%08x own=%08x mult=%.2f", victim, attacker, readU32Safe(attacker), own, (double)g_optShotPower);
+            }
+        } else if (g_shotPowerLogs < 12 && g_splitNonPlayerHitLogs > 0 && g_splitNonPlayerHitLogs < 5) {
+            g_shotPowerLogs++;
+            logf("shot power unresolved: victim=%08x raw=%08x rawvt=%08x", victim, attacker, readU32Safe(attacker));
+        }
     }
     if (scaleShot) g_curShotMult = g_optShotPower;
     int r = orig_damageCore(self, edx, a1, a2, a3, a4);
@@ -5161,6 +5471,7 @@ static void __fastcall hkPuppetDemoUpdate(void* self, void* edx) {
 static WNDPROC g_origWndProc = nullptr;
 static int g_wmsgLog = 0;
 static LRESULT CALLBACK hkWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == 0x0002) resetScreenGamma(); // WM_DESTROY: restore display gamma/brightness on game exit
     // Local multi-instance focus lock: make every instance believe its window is always active,
     // so both controllers keep working without clicking each monitor (replaces Nucleus ProtoInput).
     if (m == 0x0006 || m == 0x0007 || m == 0x0008 || m == 0x001C || m == 0x0086) {
@@ -5524,6 +5835,7 @@ static DWORD WINAPI wndThread(LPVOID) {
                         : (dir == 1 ? "native 1920x1080 + mirror (cutscene)" : (dir == 2 ? "native 1920x1080 + mirror (menu/pause)" : "native 1920x1080 + mirror (title/transition)")),
                         (int)live, (int)cut, (int)menu, (int)g_activated);
                 }
+                maybeReapplyGamma("display mode change");
             }
             if (native) {
                 enforceBorderlessPrimary(hwnd);
@@ -5538,6 +5850,7 @@ static DWORD WINAPI wndThread(LPVOID) {
         }
         Sleep(120);
     }
+    resetScreenGamma();
     return 0;
 }
 
