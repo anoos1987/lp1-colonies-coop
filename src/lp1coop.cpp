@@ -3760,14 +3760,19 @@ static bool updateVoidGuard(VoidGuard& g, uint32_t ch, const float* teamPos, boo
     bool inVoid = false;
     const char* w = nullptr;
     float belowGood = g.hasGood ? (g.good[1] - p[1]) : 0.0f;
-    float minFall = aggressive ? 60.0f : 90.0f;
-    float minDrop = aggressive ? 1100.0f : 2500.0f;
-    float deepDrop = aggressive ? 2500.0f : 5000.0f;
-    float teamDrop = aggressive ? 1400.0f : 2500.0f;
-    float minTeamFall = aggressive ? 20.0f : 40.0f;
+    // LP1 levels have deep legitimate drops between rooms (e.g. Mission area around x=21000,z=1100
+    // drops ~4700 units from y=3909 to y=-777 in ~2 s). The old thresholds (60 frames / 1100 units
+    // for P2, 90 frames / 2500 for P1) yanked both players back to the previous room right as they
+    // fell into the next area. Only treat a fall as void when it is far deeper and long enough that
+    // no normal room transition can match it.
+    float minFall = aggressive ? 300.0f : 360.0f;     // 5-6 s of continuous falling
+    float minDrop = aggressive ? 8000.0f : 12000.0f;  // units below last solid ground
+    float deepDrop = aggressive ? 18000.0f : 24000.0f;
+    float teamDrop = aggressive ? 10000.0f : 12000.0f;
+    float minTeamFall = aggressive ? 240.0f : 300.0f;
     if (g.hasGood && belowGood > deepDrop) { inVoid = true; w = "deep-below-ground"; }
     else if (g.hasGood && belowGood > minDrop && (float)g.fallFrames >= minFall) { inVoid = true; w = "sustained-fall-below-ground"; }
-    else if (!g.hasGood && !g.rescueArmed && g.fallFrames >= 60) { inVoid = true; w = "no-ground-falling"; }
+    else if (!g.hasGood && !g.rescueArmed && g.fallFrames >= 360) { inVoid = true; w = "no-ground-falling"; }
     if (!inVoid && teamPos && teamGrounded && finitePos3(teamPos)) {
         float dt = teamPos[1] - p[1];
         if (dt > teamDrop && (float)g.fallFrames >= minTeamFall) { inVoid = true; w = "falling-below-teammate"; }
