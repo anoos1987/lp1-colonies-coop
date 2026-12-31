@@ -22,7 +22,7 @@ Two-player **local split-screen co-op for the single-player campaign** on one PC
   - الصفحة الرئيسية: سرعة اللاعب/الـ VS، طول الخطاف، FOV، مؤقت إخفاء الهود، قوة الطلقات، **Screen Layout (شاشة/شاشتين)**، Swap Screens، ذخيرة لا نهائية، T-ENG لا نهائي، حصانة P2، صداقة النيران، P1 Infinite HP، P1 Unaffected، سحب P2 بعد العروض، LB Pull Partner.
   - صفحة **LIGHTING / DISPLAY** (Tab أو F9): Brightness، Gamma، Highlight Limit، White Balance، HDR (Low/Medium/High).
 - **LB Pull Partner**: LB عند P1 يسحب P2 لمكانه، وLB عند P2 يسحب P1 لمكانه.
-- سحب P2 تلقائياً بعد العروض، تثبيت أسلحة/ذخيرة P2 بعد التشيكبوينت، منع الضرر الودّي (اختياري)، إصلاحات كاميرا/هود P2.
+- سحب P2 تلقائياً بعد العروض، منع الضرر الودّي (اختياري)، إصلاحات كاميرا/هود P2.
 - **الإعدادات الافتراضية قريبة من اللعبة الأصلية** (سرعة 1.0، طول الخطاف 1200، FOV 50، الهود ثابت، ذخيرة/طاقة/دم طبيعي).
 
 ### المتطلبات
@@ -113,6 +113,7 @@ build.bat
 ### مشاكل معروفة
 - **رادار P2**: الدائرة والمؤشر يظهران لكن بلا نقاط/أهداف أحياناً.
 - **T-ENG عند P2**: لا ينقص أحياناً (P1 طبيعي).
+- **أغراض P2 بعد التشيكبوينت**: P2 يفقد أسلحته/أغراضه بعد التشيكبوينت حالياً (ميزة استرجاع التجهيز معطّلة مؤقتاً لأنها كانت تسبب crash).
 - **HDR**: خيار HDR يعمل عبر إعدادات اللعبة؛ قد يحتاج إعادة تشغيل.
 - نسخة DX10 غير مدعومة.
 - المود تجريبي وقد تحدث مشاكل حفظ/استقرار؛ احتفظ بنسخ احتياطية.
@@ -135,7 +136,7 @@ build.bat
   - Main page: player/VS speed, anchor length, FOV, HUD auto-hide delay, shot power, **Screen Layout (1/2 screens)**, Swap Screens, infinite ammo, infinite T-ENG, P2 invulnerability, friendly fire, P1 Infinite HP, P1 Unaffected, Pull P2 After Cutscene, LB Pull Partner.
   - **LIGHTING / DISPLAY** page (Tab/F9): Brightness, Gamma, Highlight Limit, White Balance, HDR (Low/Medium/High).
 - **LB Pull Partner**: LB on P1 pulls P2 to P1; LB on P2 pulls P1 to P2.
-- Automatic P2 pull after cutscenes, P2 weapon/ammo persistence across checkpoints, optional friendly-fire blocking, P2 camera/HUD fixes.
+- Automatic P2 pull after cutscenes, optional friendly-fire blocking, P2 camera/HUD fixes.
 - **Defaults are kept close to the original game** (speed 1.0, anchor 1200, FOV 50, HUD always visible, normal ammo/T-ENG/health).
 
 ### Requirements
@@ -226,6 +227,7 @@ Output: `src\dinput8.dll`. Uses vendored [MinHook](https://github.com/TsudaKagey
 ### Known issues
 - **P2 radar**: the circle/indicator draws but contacts/markers are often missing.
 - **P2 T-ENG**: may not drain for P2 (P1 drains normally).
+- **P2 items after checkpoints**: P2 loses weapons/items after a checkpoint; loadout restore is currently disabled because it caused a crash.
 - **HDR**: configurable in F9; may require a restart.
 - DX10 executable is not supported.
 - Experimental mod — save/stability issues are possible; keep backups.

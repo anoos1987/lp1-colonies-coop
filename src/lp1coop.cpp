@@ -4764,6 +4764,7 @@ static bool weaponObjInfo(uint32_t wp, uint32_t* outType) {
     return true;
 }
 static void snapshotP2Loadout(uint32_t ch) {
+    return; // disabled: manually created replacement weapons crash (0x7c05ad null +0x1a24)
     if (!ch || !charPtrOk(ch) || !ptrReadableRange(ch + 0xdb0, 32)) return;
     P2WeaponSnap tmp[8] = {};
     int n = 0;
@@ -4781,6 +4782,7 @@ static void snapshotP2Loadout(uint32_t ch) {
 }
 typedef uint32_t (__cdecl *fn_newWeaponByType)(uint32_t typeId);
 static void restoreP2Loadout(uint32_t ch) {
+    return; // disabled (crash fix)
     if (!ch || !charPtrOk(ch)) return;
     if (!g_p2LoadoutHas) { g_p2LoadoutForChar = ch; g_p2LoadoutSettle = 45; return; }
     int restored = 0, created = 0, failed = 0;
