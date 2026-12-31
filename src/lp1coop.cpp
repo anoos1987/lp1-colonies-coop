@@ -115,7 +115,7 @@ static const wchar_t* kMenuNames[OPT_COUNT] = {
     L"Swap Screens", L"Infinite Ammo", L"Infinite T-ENG", L"P2 Invulnerable", L"Friendly Fire",
     L"P1 Infinite HP", L"P1 Unaffected", L"Pull P2 After Cutscene",
     L"Brightness (%)", L"Gamma (darken)", L"Highlight Limit (%)", L"White Balance (K)",
-    L"LB Pull P2 (P1)", L"HDR"
+    L"LB Pull Partner (P1/P2)", L"HDR"
 };
 // F8 menu pages: page 0 = main gameplay/co-op options, page 1 = LIGHTING / DISPLAY options in their
 // own panel. Switch pages with Tab or F9 while the menu is open.
@@ -4532,6 +4532,8 @@ static void splitApplyFov(uint32_t sc) {
     splitApplyFovCore(core0);
     splitApplyFovCore(core1);
 }
+static void d3d9StatsTick(DWORD nowMs);
+
 static void splitCopyVpEnv(uint32_t sc) {
     if (!g_splitScreen || !g_activated) return;
     if (sc < 0x10000u || !ptrReadableRange(sc, 0x2b50)) return;
@@ -4557,6 +4559,57 @@ static void splitCopyVpEnv(uint32_t sc) {
     }
 }
 
+static int g_actualBackbufferW = 0, g_actualBackbufferH = 0;
+static volatile int g_sceneTargetsReady = 0;
+// Renderer update/rebuild (DX9 0x42ce40, __fastcall(this=sRender, bool)) creates the scene render
+// targets from sRender+0x50/+0x54. Force those to the real 3840x1080 backbuffer BEFORE it runs so the
+// scene RTs and all composite/UV math are built at 3840 from the start (avoids the seam/mismatch).
+typedef void (__fastcall *fn_renderUpdate)(void* self, void* edx, bool arg);
+static fn_renderUpdate orig_renderUpdate = nullptr;
+static void __fastcall hkRenderUpdate(void* self, void* edx, bool arg) {
+    if (self && g_splitScreen && g_optTwoScreens && g_actualBackbufferW >= 2560) {
+        __try {
+            // Two-monitor mode: gameplay split renders at the full 3840x1080 backbuffer, but native
+            // menus / pause / videos / cutscenes / title render at 1920x1080 (shown on the primary
+            // monitor 1:1 and mirrored to the second monitor by DWM). Otherwise native content is
+            // laid out for 3840 and squeezed into a 1920 view -> squished menus/videos.
+            // Scene render targets must be created at the full 3840x1080 backbuffer size; per-frame
+            // native/gameplay size switching is done in tick() on the screen manager object.
+            uint32_t tw = (uint32_t)g_actualBackbufferW;
+            uint32_t th = (uint32_t)g_actualBackbufferH;
+            uint32_t* p = (uint32_t*)((uint8_t*)self + 0x44);
+            if (p[0] != tw || p[1] != th || p[3] != tw || p[4] != th) {
+                static int s_logs = 0;
+                if (s_logs < 12) { s_logs++; logf("render update: forcing sRender size %ux%u/%ux%u -> %ux%u (scene RT 3840)", p[0], p[1], p[3], p[4], tw, th); }
+                p[0] = tw; p[1] = th;
+                p[3] = tw; p[4] = th;
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    if (orig_renderUpdate) orig_renderUpdate(self, edx, arg);
+}
+
+static void applyRenderModeSize() {
+    if (!g_splitScreen || !g_optTwoScreens || g_actualBackbufferW < 2560) return;
+    uint32_t sm = readU32Safe(0xd28330);
+    if (sm < 0x10000u || !ptrReadableRange(sm + 0x44, 0x14)) return;
+    bool liveSplit = g_activated && splitGameplayLive() && !splitCutsceneActive() && !splitMenuActive();
+    uint32_t tw = liveSplit ? (uint32_t)g_actualBackbufferW : 1920u;
+    uint32_t th = liveSplit ? (uint32_t)g_actualBackbufferH : 1080u;
+    uint32_t* p = (uint32_t*)(uintptr_t)(sm + 0x44);
+    // +0x44/+0x48: UI/native logical size (1920x1080 in menus/videos, 3840 gameplay).
+    // +0x50/+0x54: render/composite size, always the full 3840x1080 backbuffer so the 3840 scene
+    // RT is composited 1:1 (no half-size squeeze).
+    uint32_t bw = (uint32_t)g_actualBackbufferW, bh = (uint32_t)g_actualBackbufferH;
+    if (p[0] != tw || p[1] != th || p[3] != bw || p[4] != bh) {
+        static int s_modeLogs = 0;
+        if (s_modeLogs < 16) { s_modeLogs++; logf("mode size: screen manager %ux%u/%ux%u -> %ux%u/%ux%u (%s)", p[0], p[1], p[3], p[4], tw, th, bw, bh, liveSplit ? "gameplay 3840" : "native 1920"); }
+        p[0] = tw; p[1] = th; p[3] = bw; p[4] = bh;
+    }
+}
+
+static void enforceScreenManagerSize();
+
 static void splitApplyViewports(uint32_t sc, const char* where) {
     if (!g_splitScreen || !g_activated) return;
     // Full-screen menus (pause/results/hints): leave the engine's viewports alone. A cutscene can also
@@ -4576,6 +4629,16 @@ static void splitApplyViewports(uint32_t sc, const char* where) {
     uint32_t core1 = (cam1 && ptrReadableRange(cam1, 0x48)) ? *(uint32_t*)(uintptr_t)(cam1 + 0x40) : 0;
     bool ok0 = splitCameraCoreValid(core0);
     bool ok1 = splitCameraCoreValid(core1);
+    {
+        static int p1chk = 0;
+        if (p1chk < 3 && ok1 && p1) {
+            p1chk++;
+            uint32_t ctrl1 = ptrReadable4(p1 + 0x160) ? *(uint32_t*)(uintptr_t)(p1 + 0x160) : 0;
+            uint32_t ch1 = (ctrl1 && ptrReadable4(ctrl1 + 0x30)) ? *(uint32_t*)(uintptr_t)(ctrl1 + 0x30) : 0;
+            logf("split p1 check (%s): p1=%08x flags1=%04x ctrl1=%08x ch1=%08x cam1=%08x core1=%08x ok1=%d",
+                 where, p1, ptrReadableRange(p1 + 8, 2) ? *(uint16_t*)(uintptr_t)(p1 + 8) : 0, ctrl1, ch1, cam1, core1, (int)ok1);
+        }
+    }
     // Mid-mission cutscene: the engine plays the cinematic through P1's camera controller, but the
     // viewports are still left in split mode (vp0 mode 4 / vp1 mode 5), so the cutscene would render
     // only in the left half while the right half keeps showing P2's gameplay camera. Restore a single
@@ -4678,10 +4741,85 @@ static void applyHdrMode(int uiMode) {
     uint32_t after = *(uint32_t*)(uintptr_t)(sr + 0x1b1d8);
     logf("hdr: mode=%d game=%d caps=%x hdr %u -> %u (sr=%08x)", uiMode, gv, caps, before, after, sr);
 }
+// ---- P2 loadout persistence across checkpoint / stage resets ----
+// On checkpoint, retry and area transitions the engine destroys P2's character and (re)creates it
+// with the default loadout (or our createUnits path calls resetLoadout). Snapshot P2's weapon slots
+// (type id, clip, total ammo) while playing and recreate/restore them once the new char1 exists.
+struct P2WeaponSnap { uint32_t typeId; uint16_t clip; uint16_t total; uint8_t valid; };
+static P2WeaponSnap g_p2Loadout[8] = {};
+static int g_p2LoadoutHas = 0;
+static uint32_t g_p2LoadoutForChar = 0; // char1 this loadout has been applied to
+static int g_p2LoadoutSettle = 0;       // ticks to wait before re-snapshotting after a restore
+typedef void (__fastcall *fn_attachWeapon)(void* self, void* edx, uint32_t weapon, uint32_t slot);
+static fn_attachWeapon orig_attachWeapon = nullptr;
+static bool weaponObjInfo(uint32_t wp, uint32_t* outType) {
+    if (wp < 0x10000u || !ptrReadableRange(wp + 0x1980, 0x90)) return false;
+    if (!ptrReadableRange(wp + 0xb85, 4)) return false;
+    uint32_t vt = *(uint32_t*)(uintptr_t)wp;
+    if ((vt & 0xfff00000u) != 0x00b00000u) return false;
+    uint8_t* p = (uint8_t*)(uintptr_t)(wp + 0xb85);
+    uint32_t tid = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+    if ((tid >> 24) != 0x04u) return false; // uWpXX type ids are 0x04xx0000
+    if (outType) *outType = tid;
+    return true;
+}
+static void snapshotP2Loadout(uint32_t ch) {
+    if (!ch || !charPtrOk(ch) || !ptrReadableRange(ch + 0xdb0, 32)) return;
+    P2WeaponSnap tmp[8] = {};
+    int n = 0;
+    for (int s = 0; s < 8; s++) {
+        uint32_t wp = *(uint32_t*)(uintptr_t)(ch + 0xdb0 + s * 4);
+        uint32_t tid = 0;
+        if (!weaponObjInfo(wp, &tid)) continue;
+        tmp[s].typeId = tid;
+        tmp[s].clip = *(uint16_t*)(uintptr_t)(wp + 0x1982);
+        tmp[s].total = *(uint16_t*)(uintptr_t)(wp + 0x1984);
+        tmp[s].valid = 1;
+        n++;
+    }
+    if (n > 0) { memcpy(g_p2Loadout, tmp, sizeof(tmp)); g_p2LoadoutHas = 1; }
+}
+typedef uint32_t (__cdecl *fn_newWeaponByType)(uint32_t typeId);
+static void restoreP2Loadout(uint32_t ch) {
+    if (!ch || !charPtrOk(ch)) return;
+    if (!g_p2LoadoutHas) { g_p2LoadoutForChar = ch; g_p2LoadoutSettle = 45; return; }
+    int restored = 0, created = 0, failed = 0;
+    __try {
+        for (int s = 0; s < 8; s++) {
+            if (!g_p2Loadout[s].valid) continue;
+            uint32_t wantTid = g_p2Loadout[s].typeId;
+            uint32_t cur = *(uint32_t*)(uintptr_t)(ch + 0xdb0 + s * 4);
+            uint32_t curTid = 0;
+            bool same = weaponObjInfo(cur, &curTid) && curTid == wantTid;
+            uint32_t wp = cur;
+            if (!same) {
+                wp = ((fn_newWeaponByType)A(0x66e1f0))(wantTid);
+                if (!wp || !weaponObjInfo(wp, nullptr)) {
+                    failed++;
+                    logf("P2 loadout restore: slot=%d create failed tid=%08x wp=%08x", s, wantTid, wp);
+                    continue;
+                }
+                if (orig_attachWeapon) orig_attachWeapon((void*)(uintptr_t)ch, nullptr, wp, (uint32_t)s);
+                created++;
+            }
+            if (ptrReadableRange(wp + 0x1982, 4)) {
+                *(uint16_t*)(uintptr_t)(wp + 0x1982) = g_p2Loadout[s].clip;
+                *(uint16_t*)(uintptr_t)(wp + 0x1984) = g_p2Loadout[s].total;
+            }
+            restored++;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { failed++; }
+    g_p2LoadoutForChar = ch;
+    g_p2LoadoutSettle = 60;
+    logf("P2 loadout restored: char=%08x slots=%d created=%d failed=%d", ch, restored, created, failed);
+}
+
 static void resetStageCoopState() {
     g_activated = 0; g_ctrl1 = 0; g_char1 = 0; g_char0 = 0; g_ctrl0 = 0; g_cam0 = 0; g_cam1 = 0;
     g_splitP2Creating = false; g_splitCamCfgDone = 0;
     g_pullP2At = 0; g_cutSeen = 0;
+    // Keep P2's captured loadout; it will be re-applied to the recreated char1.
+    g_p2LoadoutForChar = 0; g_p2LoadoutSettle = 0;
     g_localDown = 0; g_remoteDown = 0; g_spectating = 0; g_bothDownTimer = 0;
     g_ckptPending = 0; g_peerRevivePending = 0; g_peerReviveSeq = 0;
     g_cutLeaderId = 0; g_cutWasLocal = 0; g_cutNeutralRemote = 0; g_cutCooldownUntil = 0;
@@ -4769,6 +4907,7 @@ static void tick() {
         g_cam0 = *(uint32_t*)(p0 + 0x164);
         return;
     }
+    applyRenderModeSize();
     g_char0 = ch0; g_cam0 = *(uint32_t*)(p0 + 0x164); g_ctrl0 = ctrl0;
 
     // P1 debug: keep host T-ENG topped up so it never runs out (F8 option Infinite T-ENG).
@@ -4805,6 +4944,7 @@ static void tick() {
                     if (c) setCamTarget(c, ch1);
                 }
                 g_cam1 = *(uint32_t*)(p1 + 0x164);
+                if (g_p2LoadoutHas && g_p2LoadoutForChar != ch1) restoreP2Loadout(ch1);
                 if (g_splitScreen) {
                     __try {
                         // p+0xb8 is the player's viewport index (read by camInit 0x616980 -> 0x43f700 and reset by 0x989857).
@@ -4848,6 +4988,7 @@ static void tick() {
             if (ch1) {
                 // exact copy of P1's uCoord transform block (both worlds start identical)
                 memcpy((void*)(ch1 + 0x30), (void*)(ch0 + 0x30), 0x100);
+                if (g_p2LoadoutHas) restoreP2Loadout(ch1);
             }
             uint32_t cam1 = *(uint32_t*)(p1 + 0x164);
             if (cam1 && ch1) {
@@ -4872,6 +5013,7 @@ static void tick() {
                 logf("P2 controller changed: ctrl1 %08x -> %08x (ch1 %08x -> %08x)", g_ctrl1, curCtrl1, g_char1, newCh1);
                 g_ctrl1 = curCtrl1; g_char1 = newCh1;
                 resetVoidGuards();
+                if (g_p2LoadoutHas && g_p2LoadoutForChar != newCh1) restoreP2Loadout(newCh1);
             }
         }
         uint32_t ch1 = (g_ctrl1 && ptrReadable4(g_ctrl1 + 0x30)) ? *(uint32_t*)(g_ctrl1 + 0x30) : 0;
@@ -4881,33 +5023,55 @@ static void tick() {
             g_settleUntil = nowMs + 600;
             return;
         }
-        if (g_char1 != ch1) g_char1 = ch1;
-        // Optional LB pull (P1 pad LB): press LB to pull P2 next to P1 immediately.
-        // PlPad is embedded at cPlayer+0xc0; its held button mask 0 is at p+0xc8 (p+0xcc = edges).
+        if (g_char1 != ch1) {
+            g_char1 = ch1;
+            if (g_p2LoadoutHas && g_p2LoadoutForChar != ch1) restoreP2Loadout(ch1);
+        }
+        // Optional LB pull (both directions): LB on P1's pad pulls P2 next to P1; LB on P2's pad pulls
+        // P1 next to P2. PlPad is embedded at cPlayer+0xc0; its held button mask 0 is at p+0xc8.
         if (g_splitScreen) {
-            static uint32_t s_lbPrev = 0;
+            static uint32_t s_lbPrevP1 = 0, s_lbPrevP2 = 0;
+            static uint32_t s_lbLastM0 = 0, s_lbLastM1 = 0;
             static int s_lbDbg = 0;
             if (g_optLbPullP2) {
                 if (ptrReadableRange(p0 + 0xc8, 4)) {
-                    static uint32_t s_lbLastM0 = 0;
                     uint32_t m0 = *(uint32_t*)(uintptr_t)(p0 + 0xc8);
                     uint32_t lb = (m0 & 0x00020000u) ? 1u : 0u;
-                    if (lb && !s_lbPrev) {
+                    if (lb && !s_lbPrevP1) {
                         teleportNextTo(ch1, ch0, 200.0f);
                         restorePlayerChar(ch1);
                         logf("LB pull: P2 pulled next to P1 (m0=%08x)", m0);
                     }
-                    if (m0 != s_lbLastM0 && m0 != 0 && s_lbDbg < 30) {
+                    if (m0 != s_lbLastM0 && m0 != 0 && s_lbDbg < 40) {
                         s_lbDbg++;
                         logf("pad P1 m0=%08x", m0);
                     }
                     s_lbLastM0 = m0;
-                    s_lbPrev = lb;
+                    s_lbPrevP1 = lb;
                 } else {
-                    s_lbPrev = 0;
+                    s_lbPrevP1 = 0;
+                }
+                if (ptrReadableRange(p1 + 0xc8, 4)) {
+                    uint32_t m1 = *(uint32_t*)(uintptr_t)(p1 + 0xc8);
+                    uint32_t lb = (m1 & 0x00020000u) ? 1u : 0u;
+                    if (lb && !s_lbPrevP2) {
+                        teleportNextTo(ch0, ch1, -200.0f);
+                        restorePlayerChar(ch0);
+                        resetVoidGuards();
+                        logf("LB pull: P1 pulled next to P2 (pad2 m0=%08x)", m1);
+                    }
+                    if (m1 != s_lbLastM1 && m1 != 0 && s_lbDbg < 40) {
+                        s_lbDbg++;
+                        logf("pad P2 m0=%08x", m1);
+                    }
+                    s_lbLastM1 = m1;
+                    s_lbPrevP2 = lb;
+                } else {
+                    s_lbPrevP2 = 0;
                 }
             } else {
-                s_lbPrev = 0;
+                s_lbPrevP1 = 0;
+                s_lbPrevP2 = 0;
             }
         }
         // After a cutscene: pull P2 (ch1) to P1's current position/orientation (offset slightly right).
@@ -5025,6 +5189,17 @@ static void tick() {
         }
         applyCharTuning(ch0);
         applyCharTuning(ch1);
+        d3d9StatsTick(nowMs);
+        // P2 loadout persistence: keep a live snapshot of P2's weapons/ammo once things settled; when a
+        // new char1 appears (checkpoint/area reset), apply the snapshot to it.
+        if (g_p2LoadoutForChar != ch1) {
+            if (g_p2LoadoutHas) restoreP2Loadout(ch1);
+            else { g_p2LoadoutForChar = ch1; g_p2LoadoutSettle = 20; }
+        }
+        if (g_p2LoadoutForChar == ch1) {
+            if (g_p2LoadoutSettle > 0) g_p2LoadoutSettle--;
+            else snapshotP2Loadout(ch1);
+        }
         airAnchorPullAssist(ch0, 0);
         airAnchorPullAssist(ch1, 1);
         if (g_splitScreen) { /* single-process split-screen: no peer sync */ }
@@ -5348,8 +5523,6 @@ static void __fastcall hkActContinuePoint(void* self, void* edx) {
 
 // uCharacter::attachWeaponToSlot(this=char, weapon, slot) - DX9 0x67ef30, ret 8.
 // Writes char+0xdb0[slot] and is used for pickup swaps, holster swaps and resets.
-typedef void (__fastcall *fn_attachWeapon)(void* self, void* edx, uint32_t weapon, uint32_t slot);
-static fn_attachWeapon orig_attachWeapon = nullptr;
 static void __fastcall hkAttachWeapon(void* self, void* edx, uint32_t weapon, uint32_t slot) {
     uint32_t ch = (uint32_t)(uintptr_t)self;
     uint32_t old = 0, wvt = 0;
@@ -5531,12 +5704,54 @@ static BOOL CALLBACK findGameWndProc(HWND h, LPARAM) {
 typedef void* (WINAPI *fn_D3DCreate9)(UINT);
 typedef HRESULT (WINAPI *fn_CreateDevice9)(void* self, UINT adapter, int devtype, HWND hFocus, DWORD flags, void* pp, void** ppDev);
 typedef HRESULT (WINAPI *fn_Reset9)(void* self, void* pp);
+typedef HRESULT (WINAPI *fn_SetViewport9)(void* self, const void* vp);
+typedef HRESULT (WINAPI *fn_GetViewport9)(void* self, void* vp);
+typedef HRESULT (WINAPI *fn_Clear9)(void* self, DWORD count, const void* rects, DWORD flags, DWORD color, float z, DWORD stencil);
+typedef HRESULT (WINAPI *fn_SetTransform9)(void* self, int state, const void* matrix);
+typedef HRESULT (WINAPI *fn_SetScissorRect9)(void* self, const void* rect);
+struct D3DVIEWPORT9L { uint32_t X, Y, Width, Height; float MinZ, MaxZ; };
 static fn_D3DCreate9 orig_d3dCreate9 = nullptr;
 static fn_CreateDevice9 orig_d3dCreateDevice = nullptr;
 static fn_Reset9 orig_d3dReset = nullptr;
+static fn_SetViewport9 orig_d3dSetViewport = nullptr;
+static fn_GetViewport9 orig_d3dGetViewport = nullptr;
+static fn_Clear9 orig_d3dClear = nullptr;
+static fn_SetTransform9 orig_d3dSetTransform = nullptr;
+static fn_SetScissorRect9 orig_d3dSetScissorRect = nullptr;
 static int g_d3d9VtPatched = 0;
 static int g_d3d9DevVtPatched = 0;
+static int g_d3d9SetVpLogs = 0;
+static int g_d3d9ClearLogs = 0;
+static int g_d3d9ScissorLogs = 0;
+static int g_d3d9ProjLogs = 0;
+static int g_d3d9SetVpHooked = 0;
+static int g_d3d9ClearHooked = 0;
+static volatile LONG g_vpSetL = 0, g_vpSetR = 0, g_vpSetO = 0;
+static volatile LONG g_clrL = 0, g_clrR = 0, g_clrO = 0;
+static volatile LONG g_scissorX = -1, g_scissorW = -1;
+static volatile LONG g_vpForceLogs = 0;
+static volatile LONG g_effVpX = 0, g_effVpY = 0, g_effVpW = 0, g_effVpH = 0;
+static volatile LONG g_drawVpL = 0, g_drawVpR = 0, g_drawVpFull = 0, g_drawVpO = 0;
+static volatile LONG g_drawScL = 0, g_drawScR = 0, g_drawScFull = 0, g_drawScO = 0;
+typedef HRESULT (WINAPI *fn_DrawPrim9)(void* self, int ptype, unsigned startVertex, unsigned primCount);
+typedef HRESULT (WINAPI *fn_DrawIdxPrim9)(void* self, int ptype, int baseVertex, unsigned minIndex, unsigned numVerts, unsigned startIndex, unsigned primCount);
+typedef HRESULT (WINAPI *fn_SetVSCF9)(void* self, UINT startReg, const float* data, UINT count);
+static fn_DrawPrim9 orig_d3dDrawPrim = nullptr;
+static fn_DrawIdxPrim9 orig_d3dDrawIdx = nullptr;
+static fn_SetVSCF9 orig_d3dSetVSCF = nullptr;
+typedef HRESULT (WINAPI *fn_CreateTexture9)(void* self, UINT w, UINT h, UINT levels, DWORD usage, int fmt, int pool, void** ppTex, void** pShared);
+typedef HRESULT (WINAPI *fn_CreateRenderTarget9)(void* self, UINT w, UINT h, int fmt, int ms, DWORD msq, BOOL lockable, void** ppSurf, void** pShared);
+typedef HRESULT (WINAPI *fn_CreateDepthStencil9)(void* self, UINT w, UINT h, int fmt, int ms, DWORD msq, BOOL discard, void** ppSurf, void** pShared);
+static fn_CreateTexture9 orig_d3dCreateTexture = nullptr;
+static fn_CreateRenderTarget9 orig_d3dCreateRT = nullptr;
+static fn_CreateDepthStencil9 orig_d3dCreateDS = nullptr;
+static int g_rtSizeLogs = 0;
+static int g_vscfLogs = 0;
+static INT_PTR g_drawSampleCounter = 0;
 static int g_d3d9SpanLogs = 0;
+// Actual backbuffer size reported by a successful CreateDevice/Reset under our hook. The renderer /
+// screen-manager sync and the span window must follow this, not a hardcoded 3840, so a failed force
+// falls back cleanly instead of rendering size-mismatched/stretched.
 // Replace one entry in a real COM vtable in place (d3d9.dll vtable pages are read-only; flip page
 // protection for the write and restore it). This keeps every other vtable slot intact - copying the
 // IDirect3D9 vtable into a private fake table broke internal d3d9 calls that use extra slots beyond
@@ -5559,32 +5774,227 @@ static bool splitSpanActive(int* outW, int* outH) {
     if (outH) *outH = vh;
     return true;
 }
-static void patchPresentParams(void* ppv, const char* where) {
-    if (!g_splitScreen || !ppv) return;
+static bool patchPresentParams(void* ppv, const char* where, int* outW, int* outH) {
+    if (outW) *outW = 0;
+    if (outH) *outH = 0;
+    if (!g_splitScreen || !g_optTwoScreens || !ppv) return false;
     int vw = 0, vh = 0;
-    if (!splitSpanActive(&vw, &vh)) return;
+    if (!splitSpanActive(&vw, &vh)) {
+        if (g_d3d9SpanLogs < 12) { g_d3d9SpanLogs++; logf("d3d9 %s: span inactive, leaving PresentParameters untouched", where); }
+        return false;
+    }
     uint32_t* pp = (uint32_t*)ppv;
-    if (g_d3d9SpanLogs < 6) {
+    if (g_d3d9SpanLogs < 12) {
         g_d3d9SpanLogs++;
-        logf("d3d9 %s: orig backbuffer %ux%u fmt=%08x count=%u windowed=%u hwnd=%08x -> forcing %dx%d windowed",
+        logf("d3d9 %s BEFORE: backbuffer %ux%u fmt=%08x count=%u windowed=%u hwnd=%08x -> forcing %dx%d windowed",
              where, pp[0], pp[1], pp[2], pp[3], pp[8], pp[7], vw, vh);
     }
     pp[0] = (uint32_t)vw; pp[1] = (uint32_t)vh;
     pp[8] = 1;      // Windowed = TRUE
     pp[12] = 0;     // FullScreen_RefreshRateInHz = 0 for windowed
+    if (outW) *outW = vw;
+    if (outH) *outH = vh;
+    return true;
+}
+// Diagnostic hooks: count SetViewport / Clear per half (left X=0 vs right X=backbuffer/2).
+// No forcing yet - this is the P2 isolation test requested.
+static void classifyVpRect(const D3DVIEWPORT9L* vp, volatile LONG* left, volatile LONG* right, volatile LONG* other) {
+    if (!vp) { InterlockedIncrement(other); return; }
+    if (vp->X == 0 && vp->Width == (uint32_t)(g_actualBackbufferW / 2) && g_actualBackbufferW >= 1280) InterlockedIncrement(left);
+    else if ((int)vp->X == g_actualBackbufferW / 2 && vp->Width == (uint32_t)(g_actualBackbufferW / 2) && g_actualBackbufferW >= 1280) InterlockedIncrement(right);
+    else InterlockedIncrement(other);
+}
+static void d3d9StatsTick(DWORD nowMs) {
+    if (!(g_d3d9SetVpHooked || g_d3d9ClearHooked)) return;
+    static DWORD s_statsLast = 0;
+    if (!s_statsLast) s_statsLast = nowMs;
+    if ((DWORD)(nowMs - s_statsLast) >= 2000) {
+        s_statsLast = nowMs;
+        logf("d3d9 stats/2s: SetViewport L=%ld R=%ld O=%ld | Clear L=%ld R=%ld O=%ld",
+             (long)InterlockedExchange(&g_vpSetL, 0), (long)InterlockedExchange(&g_vpSetR, 0), (long)InterlockedExchange(&g_vpSetO, 0),
+             (long)InterlockedExchange(&g_clrL, 0), (long)InterlockedExchange(&g_clrR, 0), (long)InterlockedExchange(&g_clrO, 0));
+        logf("d3d9 draw sample/2s: effVp L=%ld R=%ld Full=%ld O=%ld | scissor Full=%ld L=%ld R=%ld O=%ld",
+             (long)InterlockedExchange(&g_drawVpL, 0), (long)InterlockedExchange(&g_drawVpR, 0), (long)InterlockedExchange(&g_drawVpFull, 0), (long)InterlockedExchange(&g_drawVpO, 0),
+             (long)InterlockedExchange(&g_drawScFull, 0), (long)InterlockedExchange(&g_drawScL, 0), (long)InterlockedExchange(&g_drawScR, 0), (long)InterlockedExchange(&g_drawScO, 0));
+    }
+}
+static void sampleDrawState() {
+    if (!g_activated) return;
+    if ((++g_drawSampleCounter & 0x3F) != 0) return;
+    int x = (int)g_effVpX, w = (int)g_effVpW, bw = g_actualBackbufferW;
+    if (bw < 1280 || w <= 0) return;
+    if (x == 0 && w == bw) InterlockedIncrement(&g_drawVpFull);
+    else if (x == 0 && w == bw / 2) InterlockedIncrement(&g_drawVpL);
+    else if (x == bw / 2 && w == bw / 2) InterlockedIncrement(&g_drawVpR);
+    else InterlockedIncrement(&g_drawVpO);
+    int sx = (int)g_scissorX, sw = (int)g_scissorW;
+    if (sx == 0 && sw >= bw) InterlockedIncrement(&g_drawScFull);
+    else if (sx == 0 && sw > bw / 2) InterlockedIncrement(&g_drawScL);
+    else if (sx == 0 && sw == bw / 2) InterlockedIncrement(&g_drawScL);
+    else if (sx >= bw / 2) InterlockedIncrement(&g_drawScR);
+    else InterlockedIncrement(&g_drawScO);
+}
+static HRESULT WINAPI hkDrawPrim9(void* self, int ptype, unsigned startVertex, unsigned primCount) {
+    sampleDrawState();
+    return orig_d3dDrawPrim ? orig_d3dDrawPrim(self, ptype, startVertex, primCount) : E_FAIL;
+}
+static HRESULT WINAPI hkDrawIdxPrim9(void* self, int ptype, int baseVertex, unsigned minIndex, unsigned numVerts, unsigned startIndex, unsigned primCount) {
+    sampleDrawState();
+    return orig_d3dDrawIdx ? orig_d3dDrawIdx(self, ptype, baseVertex, minIndex, numVerts, startIndex, primCount) : E_FAIL;
+}
+static HRESULT WINAPI hkSetVSCF9(void* self, UINT startReg, const float* data, UINT count) {
+    return orig_d3dSetVSCF ? orig_d3dSetVSCF(self, startReg, data, count) : E_FAIL;
+}
+// Scene render-target resize: the engine creates its scene color/depth targets from the 1920x1080
+// config size even when the presentation backbuffer is forced to 3840x1080; composite then maps the
+// two halves to UV 0..0.5 / 0.5..1.0 of a 1920 target, putting every centered camera at the seam.
+// Force render-target textures / surfaces created at 1920x1080 to the actual backbuffer size.
+static HRESULT WINAPI hkCreateTexture9(void* self, UINT w, UINT h, UINT levels, DWORD usage, int fmt, int pool, void** ppTex, void** pShared) {
+    void* ra = _ReturnAddress();
+    if (g_actualBackbufferW >= 2560 && w == 1920 && h == 1080 && (usage & 0x1u)) {
+        if (g_rtSizeLogs < 30) { g_rtSizeLogs++; logf("d3d9 CreateTexture RT 1920x1080 usage=%08x fmt=%d levels=%u caller=%08x", usage, fmt, levels, (uint32_t)(uintptr_t)ra); }
+    }
+    return orig_d3dCreateTexture ? orig_d3dCreateTexture(self, w, h, levels, usage, fmt, pool, ppTex, pShared) : E_FAIL;
+}
+static HRESULT WINAPI hkCreateRenderTarget9(void* self, UINT w, UINT h, int fmt, int ms, DWORD msq, BOOL lockable, void** ppSurf, void** pShared) {
+    void* ra = _ReturnAddress();
+    if (g_actualBackbufferW >= 2560 && w == 1920 && h == 1080) {
+        if (g_rtSizeLogs < 30) { g_rtSizeLogs++; logf("d3d9 CreateRenderTarget 1920x1080 fmt=%d ms=%d lock=%d caller=%08x", fmt, ms, (int)lockable, (uint32_t)(uintptr_t)ra); }
+    }
+    HRESULT hr = orig_d3dCreateRT ? orig_d3dCreateRT(self, w, h, fmt, ms, msq, lockable, ppSurf, pShared) : E_FAIL;
+    if (SUCCEEDED(hr) && w >= 2560 && h >= 1000) g_sceneTargetsReady = 1;
+    return hr;
+}
+static HRESULT WINAPI hkCreateDepthStencil9(void* self, UINT w, UINT h, int fmt, int ms, DWORD msq, BOOL discard, void** ppSurf, void** pShared) {
+    void* ra = _ReturnAddress();
+    if (g_actualBackbufferW >= 2560 && w == 1920 && h == 1080) {
+        if (g_rtSizeLogs < 30) { g_rtSizeLogs++; logf("d3d9 CreateDepthStencil 1920x1080 fmt=%d ms=%d caller=%08x", fmt, ms, (uint32_t)(uintptr_t)ra); }
+    }
+    return orig_d3dCreateDS ? orig_d3dCreateDS(self, w, h, fmt, ms, msq, discard, ppSurf, pShared) : E_FAIL;
+}
+static HRESULT WINAPI hkSetViewport9(void* self, const void* vpv) {
+    if (!orig_d3dSetViewport) return E_FAIL;
+    const D3DVIEWPORT9L* vp = (const D3DVIEWPORT9L*)vpv;
+    if (vp) {
+        classifyVpRect(vp, &g_vpSetL, &g_vpSetR, &g_vpSetO);
+        static int g_vpChgLogs = 0;
+        static uint32_t g_lastVpX = 0xffffffffu, g_lastVpY = 0, g_lastVpW = 0, g_lastVpH = 0;
+        if (g_activated && vp->Width >= 900 && (vp->X != g_lastVpX || vp->Y != g_lastVpY || vp->Width != g_lastVpW || vp->Height != g_lastVpH)) {
+            g_lastVpX = vp->X; g_lastVpY = vp->Y; g_lastVpW = vp->Width; g_lastVpH = vp->Height;
+            if (g_vpChgLogs < 120) {
+                g_vpChgLogs++;
+                logf("d3d9 SetViewport CHG: rect=%u,%u %ux%u idx=%u backbuffer=%dx%d scissor=%d,%d",
+                     vp->X, vp->Y, vp->Width, vp->Height, g_curVpIdx, g_actualBackbufferW, g_actualBackbufferH, (int)g_scissorX, (int)g_scissorW);
+            }
+        }
+        // Test: if engine asks for the full double-wide backbuffer viewport while a half-screen
+        // scissor is active during live split gameplay, restrict the D3D viewport to that half.
+        int bw = g_actualBackbufferW, bh = g_actualBackbufferH;
+        if (g_activated && g_splitScreen && g_optTwoScreens && bw >= 1280 && bh >= 480 &&
+            false && // experimental scissor-based SetViewport forcing disabled (was unreliable)
+            vp->X == 0 && vp->Y == 0 && vp->Width == (uint32_t)bw && vp->Height == (uint32_t)bh &&
+            !splitCutsceneActive() && !splitMenuActive() && splitGameplayLive()) {
+            int sx = (int)g_scissorX, sw = (int)g_scissorW;
+            if (sx == 0 && sw >= 640 && sw <= bw / 2) {
+                D3DVIEWPORT9L nv = *vp; nv.X = 0; nv.Width = (uint32_t)sw;
+                if (InterlockedIncrement(&g_vpForceLogs) <= 8)
+                    logf("d3d9 SetViewport FORCED left: %u,%u %ux%u (scissor=%d,%d)", nv.X, nv.Y, nv.Width, nv.Height, sx, sw);
+                g_effVpX = (LONG)nv.X; g_effVpY = (LONG)nv.Y; g_effVpW = (LONG)nv.Width; g_effVpH = (LONG)nv.Height;
+                return orig_d3dSetViewport(self, &nv);
+            }
+            if (sx > 0 && sx < bw && sw >= 640 && sw <= bw / 2) {
+                D3DVIEWPORT9L nv = *vp; nv.X = (uint32_t)sx; nv.Width = (uint32_t)sw;
+                if (InterlockedIncrement(&g_vpForceLogs) <= 8)
+                    logf("d3d9 SetViewport FORCED right: %u,%u %ux%u (scissor=%d,%d)", nv.X, nv.Y, nv.Width, nv.Height, sx, sw);
+                g_effVpX = (LONG)nv.X; g_effVpY = (LONG)nv.Y; g_effVpW = (LONG)nv.Width; g_effVpH = (LONG)nv.Height;
+                return orig_d3dSetViewport(self, &nv);
+            }
+        }
+        if (g_d3d9SetVpLogs < 16) {
+            g_d3d9SetVpLogs++;
+            logf("d3d9 SetViewport: idx=%u rect=%u,%u %ux%u -> backbuffer=%dx%d",
+                 g_curVpIdx, vp->X, vp->Y, vp->Width, vp->Height, g_actualBackbufferW, g_actualBackbufferH);
+        }
+        g_effVpX = (LONG)vp->X; g_effVpY = (LONG)vp->Y; g_effVpW = (LONG)vp->Width; g_effVpH = (LONG)vp->Height;
+    }
+    return orig_d3dSetViewport(self, vpv);
+}
+static HRESULT WINAPI hkClear9(void* self, DWORD count, const void* rects, DWORD flags, DWORD color, float z, DWORD stencil) {
+    D3DVIEWPORT9L vp = {0};
+    if (orig_d3dGetViewport) orig_d3dGetViewport(self, &vp);
+    classifyVpRect(&vp, &g_clrL, &g_clrR, &g_clrO);
+    if (g_activated && g_d3d9ClearLogs < 30) {
+        g_d3d9ClearLogs++;
+        const int32_t* r = (const int32_t*)rects;
+        logf("d3d9 Clear detail: flags=%08x count=%u rects=%p firstRect=%d,%d,%d,%d vp=%u,%u %ux%u idx=%u",
+             flags, count, rects, r ? r[0] : -1, r ? r[1] : -1, r ? r[2] : -1, r ? r[3] : -1,
+             vp.X, vp.Y, vp.Width, vp.Height, g_curVpIdx);
+    }
+    return orig_d3dClear ? orig_d3dClear(self, count, rects, flags, color, z, stencil) : E_FAIL;
+}
+static HRESULT WINAPI hkSetScissorRect9(void* self, const void* rect) {
+    const int32_t* r = (const int32_t*)rect;
+    if (r) { g_scissorX = r[0]; g_scissorW = r[2] - r[0]; }
+    if (g_activated && g_d3d9ScissorLogs < 24) {
+        g_d3d9ScissorLogs++;
+        D3DVIEWPORT9L vp = {0};
+        if (orig_d3dGetViewport) orig_d3dGetViewport(self, &vp);
+        logf("d3d9 SetScissorRect: rect=%d,%d,%d,%d vp=%u,%u %ux%u idx=%u",
+             r ? r[0] : -1, r ? r[1] : -1, r ? r[2] : -1, r ? r[3] : -1,
+             vp.X, vp.Y, vp.Width, vp.Height, g_curVpIdx);
+    }
+    return orig_d3dSetScissorRect ? orig_d3dSetScissorRect(self, rect) : E_FAIL;
+}
+static HRESULT WINAPI hkSetTransform9(void* self, int state, const void* matrix) {
+    if (state == 2 && g_activated && matrix && g_d3d9ProjLogs < 12) {
+        g_d3d9ProjLogs++;
+        const float* m = (const float*)matrix;
+        D3DVIEWPORT9L vp = {0};
+        if (orig_d3dGetViewport) orig_d3dGetViewport(self, &vp);
+        logf("d3d9 SetTransform PROJ: idx=%u vp=%u,%u %ux%u m00=%.5f m11=%.5f m20=%.5f m21=%.5f m30=%.5f m31=%.5f m32=%.5f",
+             g_curVpIdx, vp.X, vp.Y, vp.Width, vp.Height, m[0], m[5], m[8], m[9], m[12], m[13], m[14]);
+    }
+    return orig_d3dSetTransform ? orig_d3dSetTransform(self, state, matrix) : E_FAIL;
 }
 static HRESULT WINAPI hkReset9(void* self, void* ppv) {
-    patchPresentParams(ppv, "Reset");
+    int fw = 0, fh = 0;
+    bool patched = patchPresentParams(ppv, "Reset", &fw, &fh);
+    uint32_t* pp = (uint32_t*)ppv;
     HRESULT hr = orig_d3dReset ? orig_d3dReset(self, ppv) : E_FAIL;
-    if (g_d3d9SpanLogs < 12) { g_d3d9SpanLogs++; logf("d3d9 Reset -> hr=%08x", hr); }
+    if (SUCCEEDED(hr) && patched) {
+        // Keep the real size that the swapchain accepted; pp[] is our requested size here.
+        g_actualBackbufferW = fw; g_actualBackbufferH = fh;
+    }
+    if (g_d3d9SpanLogs < 20) {
+        g_d3d9SpanLogs++;
+        if (pp) logf("d3d9 Reset AFTER: patched=%d req=%dx%d pp=%ux%u windowed=%u hr=%08x actualDevice=%dx%d",
+                     (int)patched, fw, fh, pp[0], pp[1], pp[8], (unsigned)hr, g_actualBackbufferW, g_actualBackbufferH);
+        else logf("d3d9 Reset AFTER: patched=%d req=%dx%d pp=null hr=%08x actualDevice=%dx%d",
+                  (int)patched, fw, fh, (unsigned)hr, g_actualBackbufferW, g_actualBackbufferH);
+        uint32_t sc = readU32Safe(0xd28334);
+        if (sc && ptrReadableRange(sc, 0x2c00)) {
+            uint8_t* vp1 = (uint8_t*)(uintptr_t)(sc + 0x30 + 0x560);
+            logf("d3d9 Reset AFTER: vp1 env +90=%08x +1b0=%08x +1d0=%08x +1e0=%08x",
+                 *(uint32_t*)(vp1 + 0x90), *(uint32_t*)(vp1 + 0x1b0), *(uint32_t*)(vp1 + 0x1d0), *(uint32_t*)(vp1 + 0x1e0));
+        }
+    }
     return hr;
 }
 static HRESULT WINAPI hkCreateDevice9(void* self, UINT adapter, int devtype, HWND hFocus, DWORD flags, void* ppv, void** ppDev) {
-    patchPresentParams(ppv, "CreateDevice");
+    int fw = 0, fh = 0;
+    bool patched = patchPresentParams(ppv, "CreateDevice", &fw, &fh);
+    uint32_t* pp = (uint32_t*)ppv;
     HRESULT hr = orig_d3dCreateDevice ? orig_d3dCreateDevice(self, adapter, devtype, hFocus, flags, ppv, ppDev) : E_FAIL;
-    if (g_d3d9SpanLogs < 8) {
+    if (SUCCEEDED(hr) && patched) {
+        g_actualBackbufferW = fw; g_actualBackbufferH = fh;
+    }
+    if (g_d3d9SpanLogs < 20) {
         g_d3d9SpanLogs++;
-        logf("d3d9 CreateDevice -> hr=%08x dev=%p", hr, (ppDev && SUCCEEDED(hr)) ? *ppDev : nullptr);
+        if (pp) logf("d3d9 CreateDevice AFTER: patched=%d req=%dx%d pp=%ux%u windowed=%u hr=%08x dev=%p actualDevice=%dx%d",
+                     (int)patched, fw, fh, pp[0], pp[1], pp[8], (unsigned)hr,
+                     (ppDev && SUCCEEDED(hr)) ? *ppDev : nullptr, g_actualBackbufferW, g_actualBackbufferH);
+        else logf("d3d9 CreateDevice AFTER: patched=%d req=%dx%d pp=null hr=%08x actualDevice=%dx%d",
+                  (int)patched, fw, fh, (unsigned)hr, g_actualBackbufferW, g_actualBackbufferH);
     }
     if (SUCCEEDED(hr) && ppDev && *ppDev && !g_d3d9DevVtPatched) {
         void** dv = *(void***)(*ppDev);
@@ -5593,50 +6003,113 @@ static HRESULT WINAPI hkCreateDevice9(void* self, UINT adapter, int devtype, HWN
             orig_d3dReset = (fn_Reset9)oldFn;
             g_d3d9DevVtPatched = 1;
             logf("d3d9: device=%p vtable=%p Reset hooked (slot16 orig=%p)", *ppDev, dv, oldFn);
+        } else {
+            logf("d3d9: Reset hook failed (device=%p)", *ppDev);
+        }
+        if (false && dv && dv[47] && patchVtableSlot(dv, 47, (void*)&hkSetViewport9, &oldFn)) {
+            orig_d3dSetViewport = (fn_SetViewport9)oldFn;
+            g_d3d9SetVpHooked = 1;
+            logf("d3d9: device=%p vtable=%p SetViewport hooked (slot47 orig=%p)", *ppDev, dv, oldFn);
+        } else {
+            logf("d3d9: SetViewport hook failed (device=%p)", *ppDev);
+        }
+        if (dv && dv[48]) orig_d3dGetViewport = (fn_GetViewport9)dv[48];
+        if (false && dv && dv[43] && patchVtableSlot(dv, 43, (void*)&hkClear9, &oldFn)) {
+            orig_d3dClear = (fn_Clear9)oldFn;
+            g_d3d9ClearHooked = 1;
+            logf("d3d9: device=%p vtable=%p Clear hooked (slot43 orig=%p)", *ppDev, dv, oldFn);
+        } else {
+            logf("d3d9: Clear hook failed (device=%p)", *ppDev);
+        }
+        if (false && dv && dv[44] && patchVtableSlot(dv, 44, (void*)&hkSetTransform9, &oldFn)) {
+            orig_d3dSetTransform = (fn_SetTransform9)oldFn;
+            logf("d3d9: device=%p vtable=%p SetTransform hooked (slot44 orig=%p)", *ppDev, dv, oldFn);
+        }
+        if (false && dv && dv[75] && patchVtableSlot(dv, 75, (void*)&hkSetScissorRect9, &oldFn)) {
+            orig_d3dSetScissorRect = (fn_SetScissorRect9)oldFn;
+            logf("d3d9: device=%p vtable=%p SetScissorRect hooked (slot75 orig=%p)", *ppDev, dv, oldFn);
+        }
+        if (false && dv && dv[81] && patchVtableSlot(dv, 81, (void*)&hkDrawPrim9, &oldFn)) {
+            orig_d3dDrawPrim = (fn_DrawPrim9)oldFn;
+            logf("d3d9: device=%p vtable=%p DrawPrimitive hooked (slot81 orig=%p)", *ppDev, dv, oldFn);
+        }
+        if (false && dv && dv[82] && patchVtableSlot(dv, 82, (void*)&hkDrawIdxPrim9, &oldFn)) {
+            orig_d3dDrawIdx = (fn_DrawIdxPrim9)oldFn;
+            logf("d3d9: device=%p vtable=%p DrawIndexedPrimitive hooked (slot82 orig=%p)", *ppDev, dv, oldFn);
+        }
+        if (false && dv && dv[94] && patchVtableSlot(dv, 94, (void*)&hkSetVSCF9, &oldFn)) {
+            orig_d3dSetVSCF = (fn_SetVSCF9)oldFn;
+            logf("d3d9: device=%p vtable=%p SetVertexShaderConstantF hooked (slot94 orig=%p)", *ppDev, dv, oldFn);
+        }
+        if (false && dv && dv[23] && patchVtableSlot(dv, 23, (void*)&hkCreateTexture9, &oldFn)) {
+            orig_d3dCreateTexture = (fn_CreateTexture9)oldFn;
+            logf("d3d9: device=%p vtable=%p CreateTexture hooked (slot23 orig=%p)", *ppDev, dv, oldFn);
+        }
+        if (false && dv && dv[28] && patchVtableSlot(dv, 28, (void*)&hkCreateRenderTarget9, &oldFn)) {
+            orig_d3dCreateRT = (fn_CreateRenderTarget9)oldFn;
+            logf("d3d9: device=%p vtable=%p CreateRenderTarget hooked (slot28 orig=%p)", *ppDev, dv, oldFn);
+        }
+        if (false && dv && dv[29] && patchVtableSlot(dv, 29, (void*)&hkCreateDepthStencil9, &oldFn)) {
+            orig_d3dCreateDS = (fn_CreateDepthStencil9)oldFn;
+            logf("d3d9: device=%p vtable=%p CreateDepthStencilSurface hooked (slot29 orig=%p)", *ppDev, dv, oldFn);
         }
     }
     return hr;
 }
 static void* WINAPI hkDirect3DCreate9(UINT sdk) {
+    logf("d3d9: Direct3DCreate9(sdk=%u) intercepted by hook", sdk);
     void* obj = orig_d3dCreate9 ? orig_d3dCreate9(sdk) : nullptr;
     if (obj && g_splitScreen && !g_d3d9VtPatched) {
-        int vw = 0, vh = 0;
-        if (splitSpanActive(&vw, &vh)) {
-            void** ov = *(void***)obj;
-            void* oldFn = nullptr;
-            if (ov && ov[16] && patchVtableSlot(ov, 16, (void*)&hkCreateDevice9, &oldFn)) {
-                orig_d3dCreateDevice = (fn_CreateDevice9)oldFn;
-                g_d3d9VtPatched = 1;
-                logf("d3d9: IDirect3D9=%p vtable=%p CreateDevice slot16 hooked (orig=%p)", obj, ov, oldFn);
+        if (!g_optTwoScreens) {
+            logf("d3d9: Screens=1 -> CreateDevice/Reset not wrapped (Split=1 single-monitor mode)");
+        } else {
+            int vw = 0, vh = 0;
+            if (splitSpanActive(&vw, &vh)) {
+                void** ov = *(void***)obj;
+                void* oldFn = nullptr;
+                if (ov && ov[16] && patchVtableSlot(ov, 16, (void*)&hkCreateDevice9, &oldFn)) {
+                    orig_d3dCreateDevice = (fn_CreateDevice9)oldFn;
+                    g_d3d9VtPatched = 1;
+                    logf("d3d9: IDirect3D9=%p vtable=%p CreateDevice slot16 hooked (orig=%p)", obj, ov, oldFn);
+                } else {
+                    logf("d3d9: CreateDevice vtable hook failed (obj=%p ov=%p)", obj, ov);
+                }
+            } else {
+                logf("d3d9: splitSpanActive=false at Direct3DCreate9 (monitors=%d virtual=%dx%d)",
+                     GetSystemMetrics(SM_CMONITORS), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
             }
         }
     }
+    logf("d3d9: Direct3DCreate9 -> obj=%p", obj);
     return obj;
 }
 static void installD3D9Hooks() {
     if (!g_splitScreen) return;
-    uintptr_t base = (uintptr_t)GetModuleHandleA(NULL);
-    if (!base) return;
-    // exe IAT: 0xafc3c4 = D3DPERF_GetStatus, 0xafc3c8 = Direct3DCreate9 (RVA 0x6fc3c8)
-    void** iat = (void**)(base + 0x6fc3c8);
-    if (!ptrReadableRange((uint32_t)(uintptr_t)iat, 4)) return;
-    orig_d3dCreate9 = (fn_D3DCreate9)*iat;
-    if (!orig_d3dCreate9) return;
-    DWORD op = 0;
-    if (VirtualProtect(iat, 4, PAGE_READWRITE, &op)) {
-        *iat = (void*)&hkDirect3DCreate9;
-        VirtualProtect(iat, 4, op, &op);
-        FlushInstructionCache(GetCurrentProcess(), iat, 4);
-        logf("d3d9: IAT Direct3DCreate9 patched at %p (orig=%p)", iat, orig_d3dCreate9);
+    static int installed = 0;
+    if (installed) return;
+    // Hook the d3d9.dll export itself with MinHook. The exe IAT slot (0xAFC3C8) can be called before
+    // an IAT patch lands or bypassed by wrapper code; hooking the export catches every caller.
+    HMODULE hd = GetModuleHandleA("d3d9.dll");
+    if (!hd) hd = LoadLibraryA("d3d9.dll");
+    if (!hd) { logf("d3d9: failed to load d3d9.dll"); return; }
+    void* proc = (void*)GetProcAddress(hd, "Direct3DCreate9");
+    if (!proc) { logf("d3d9: Direct3DCreate9 export not found in %p", hd); return; }
+    MH_STATUS st = MH_CreateHook(proc, (LPVOID)&hkDirect3DCreate9, (LPVOID*)&orig_d3dCreate9);
+    if (st == MH_OK) st = MH_EnableHook(proc);
+    if (st == MH_OK) {
+        installed = 1;
+        logf("d3d9: export Direct3DCreate9=%p in d3d9=%p hooked via MinHook (orig=%p)", proc, hd, orig_d3dCreate9);
+    } else {
+        logf("d3d9: MinHook Direct3DCreate9 failed st=%d proc=%p", (int)st, proc);
     }
 }
 // Renderer/screen manager object [0xd28330] keeps two width/height pairs (+0x44/+0x48 and +0x50/+0x54).
-// Viewport helper 0x4450c0 reads +0x50/+0x54 for half-screen math; keep both in sync with the
-// double-wide backbuffer so P1/P2 get 1920x1080 each.
+// Viewport helper 0x4450c0 reads +0x50/+0x54 for half-screen math. Follow the backbuffer size that
+// CreateDevice/Reset actually accepted; if it is not the double-wide size, leave the renderer alone.
 static void enforceScreenManagerSize() {
-    if (!g_splitScreen) return;
-    int vw = 0, vh = 0;
-    if (!splitSpanActive(&vw, &vh)) return;
+    if (!g_splitScreen || !g_optTwoScreens) return;
+    int vw = g_actualBackbufferW, vh = g_actualBackbufferH;
+    if (vw < 640 || vh < 480) return;
     uint32_t sm = *(uint32_t*)(A(0xd28330));
     if (sm < 0x10000u || !ptrReadableRange(sm, 0x80)) return;
     uint32_t* w1 = (uint32_t*)(uintptr_t)(sm + 0x44);
@@ -5794,7 +6267,11 @@ static void showMirrorWindow(HWND src) {
         DwmThumbProps p; memset(&p, 0, sizeof(p));
         p.dwFlags = 0x1 | 0x2 | 0x8 | 0x10; // RECTDESTINATION | RECTSOURCE | VISIBLE | SOURCECLIENTAREAONLY
         p.rcDestination.left = 0; p.rcDestination.top = 0; p.rcDestination.right = mw; p.rcDestination.bottom = mh;
-        p.rcSource = cr;
+        if ((cr.right - cr.left) >= 3840 && (cr.bottom - cr.top) >= 1080) {
+            p.rcSource.left = 0; p.rcSource.top = 0; p.rcSource.right = 1920; p.rcSource.bottom = 1080;
+        } else {
+            p.rcSource = cr;
+        }
         p.opacity = 255; p.fVisible = TRUE; p.fSourceClientAreaOnly = TRUE;
         g_dwmUpd(g_dwmThumb, &p);
     }
@@ -5838,14 +6315,16 @@ static DWORD WINAPI wndThread(LPVOID) {
     int lastDir = -1;
     int dirLogs = 0;
     while (IsWindow(hwnd)) {
+        applyRenderModeSize();
         int vw = 0, vh = 0;
-        bool canSpan = splitSpanActive(&vw, &vh);
+        bool spanDesktop = splitSpanActive(&vw, &vh);
+        // Only span the window across both monitors once CreateDevice/Reset actually produced the
+        // double-wide backbuffer; if the force failed, stay on the primary monitor (no stretch).
+        bool canSpan = spanDesktop && g_actualBackbufferW == vw && g_actualBackbufferH == vh;
         if (g_splitScreen && g_optTwoScreens && canSpan) {
-            // Span (one stretched 3840x1080 window, P1 on monitor 1 / P2 on monitor 2) is ONLY for
-            // active split gameplay. Main menu / loading / stage transitions (!g_activated), engine
-            // cutscenes (splitCutsceneActive) and full-screen menus (pause, results, hints:
-            // splitMenuActive) all render one native 1920x1080 frame: show it unscaled on the
-            // primary monitor and mirror it to the secondary monitor with a DWM thumbnail.
+            // Window stays borderless span 3840x1080 in all modes. During native mode (title/menus/
+            // cutscenes/videos) the engine renders 1920x1080 into the left half of the backbuffer; it
+            // shows 1:1 on monitor 1 and is mirrored (left 1920 crop) to monitor 2 via DWM.
             bool cut = splitCutsceneActive();
             bool menu = splitMenuActive();
             bool live = splitGameplayLive();
@@ -5861,13 +6340,9 @@ static DWORD WINAPI wndThread(LPVOID) {
                 }
                 maybeReapplyGamma("display mode change");
             }
-            if (native) {
-                enforceBorderlessPrimary(hwnd);
-                showMirrorWindow(hwnd);
-            } else {
-                hideMirrorWindow();
-                enforceSplitSpanWindow(hwnd); // gameplay: span both monitors
-            }
+            enforceSplitSpanWindow(hwnd);
+            if (native) showMirrorWindow(hwnd);
+            else hideMirrorWindow();
         } else {
             hideMirrorWindow();
             enforceBorderlessPrimary(hwnd);
@@ -6037,6 +6512,7 @@ static DWORD WINAPI initThread(LPVOID) {
         }
     }
     logf("hook installed (damageCore=%08x actContinuePoint=%08x ctrlPost=%08x cut=%08x/%08x)", (uint32_t)A(GA.damageCore), (uint32_t)A(GA.actContinuePoint), (uint32_t)A(GA.ctrlPost), (uint32_t)A(GA.realEventUpdate), (uint32_t)A(GA.puppetDemoUpdate));
+    if (g_isDx9) installD3D9Hooks();
     // Permanent air-grapple gates / anchor range patches (previously hot-module only).
     {
         unsigned char* p1 = (unsigned char*)A(0x641fef);
@@ -6106,7 +6582,9 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID) {
         CreateThread(nullptr, 0, monitorThread, nullptr, 0, nullptr);
         CreateThread(nullptr, 0, menuThread, nullptr, 0, nullptr);
         // hook CreateMutexA immediately so a second copy can start alongside the first
-        if (MH_Initialize() == MH_OK) {
+        MH_STATUS dst = MH_Initialize();
+        logf("dllmain: MH_Initialize=%d", (int)dst);
+        if (dst == MH_OK) {
             if (MH_CreateHook((LPVOID)&CreateMutexA, (LPVOID)&hk_CreateMutexA, (LPVOID*)&orig_CreateMutexA) == MH_OK)
                 MH_EnableHook((LPVOID)&CreateMutexA);
             // Hook XInputGetState early (the game dynamically loads XINPUT1_3.dll at mission start)
@@ -6120,8 +6598,21 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID) {
                 // disabled live via a memory patch of XInputSetState's entry instead.
             }
         }
+        // Hook the d3d9.dll export synchronously before the exe entry point can create the device
+        // (outside the MH_OK branch so an already-initialized MinHook still gets the export hook).
+        // Note: exePath has already been stripped to the directory above, so do not test it for "DX9".
+        if (g_splitScreen) {
+            installD3D9Hooks();
+            void* renderUpdateVa = (void*)((uintptr_t)GetModuleHandleA(NULL) + 0x2ce40u);
+            if (MH_CreateHook(renderUpdateVa, (LPVOID)&hkRenderUpdate, (LPVOID*)&orig_renderUpdate) == MH_OK &&
+                MH_EnableHook(renderUpdateVa) == MH_OK)
+                logf("hook installed: renderUpdate %p (early, force scene RT size before rebuild)", renderUpdateVa);
+            else
+                logf("renderUpdate early hook failed (non-fatal) at %p", renderUpdateVa);
+        }
         HANDLE h = CreateThread(nullptr, 0, initThread, nullptr, 0, nullptr);
         if (h) CloseHandle(h);
     }
     return TRUE;
 }
+
