@@ -1,57 +1,80 @@
 # LP1 Colonies — Local Split-Screen Campaign Co-op
 
 **Lost Planet: Extreme Condition – Colonies Edition** (Steam app 45720, DirectX 9 executable)
-Two-player **local split-screen co-op for the single-player campaign** on one PC, using two monitors (or one 1920×1080 screen split in halves) and two controllers.
 
-> **Built with AI — تم تطوير هذا المشروع بالذكاء الاصطناعي**
-> This project was created with AI assistance. The code, reverse-engineering research, debugging and documentation were produced by an AI coding agent (**OpenCode + DeepSeek V4.1 Flash**) under the direction, live testing and decisions of the human author. See [AI Disclosure](#ai-disclosure).
+Two-player **local split-screen co-op for the single-player campaign** on one PC, with two controllers. Works by default on **one 1920×1080 monitor** (split into two halves), with an optional **two-monitor mode** (each player gets a full 1920×1080 screen).
 
-> ⚠️ **تنبيه — نسخة تجريبية قد تحتوي على أخطاء / Experimental mod — may contain bugs**
-> هذا المود **تجريبي** ومبني بمساعدة الذكاء الاصطناعي، وقد يحتوي على **أخطاء (bugs) أو انهيارات (crashes) أو مشاكل في العرض/الحفظ**، وقد تتغير بعض السلوكيات بعد تحديثات اللعبة. استخدمه على مسؤوليتك، وخذ نسخة احتياطية من ملفات اللعبة ومجلد الحفظ قبل التثبيت. إذا واجهت مشكلة أرسلها في [Issues](../../issues) مع سجل `lp1coop.log`.
-> This is an **experimental** AI-assisted mod that **may contain bugs, crashes, display glitches or save-related issues**. Use at your own risk and back up your game/save files first. Please report problems via Issues with `lp1coop.log`.
+> ⚠️ **مهم / Important**
+> - هذا مود **تجريبي** مبني بمساعدة الذكاء الاصطناعي، وقد يحتوي على أخطاء أو crashes أو مشاكل حفظ/عرض. استخدمه على مسؤوليتك، وخذ نسخة احتياطية من مجلد اللعبة والحفظات قبل الاستخدام.
+> - This is an **experimental AI-assisted mod** that may contain bugs, crashes, display glitches or save-related issues. Back up your game folder and saves first.
+> - **DX9 فقط**: شغّل `LostPlanetColoniesDX9.exe`. نسخة DX10 غير مدعومة.
 
 ---
 
 ## العربية
 
 ### المميزات
-- **طور الحملة تعاوني محلي بشخصيتين** في نفس اللعبة (نسخة DX9): اللاعب الأول (P1) بشاشته وذراع التحكم الأولى، واللاعب الثاني (P2) بشاشته وذراع التحكم الثانية.
-- **شاشتان**: نافذة واحدة بدون إطار تمتد على الشاشتين (3840×1080)، P1 يسار و P2 يمين، وكل لاعب بشاشته الكاملة. أو شاشة واحدة مقسومة نصفين من قائمة F8.
-- **القوائم والمشاهد السينمائية**: تُعرض 1920×1080 أصلية مكررة على الشاشتين بدون تمطيط، والتمدد الكبير فقط أثناء اللعب.
-- **قائمة خيارات F8** تظهر على الشاشتين، وأي تعديل يتحفظ تلقائياً في `lp1coop.ini`:
-  - الصفحة الرئيسية: سرعة اللاعب / سرعة الآلي (VS)، طول الخطاف، FOV، مؤقت إخفاء الهود، سرعة سحب الخطاف في الهواء، قوة الطلقات (Shot Power)، Screen Layout (شاشة/شاشتين)، Swap Screens، Infinite Ammo، Infinite T-ENG، P2 Invulnerable، Friendly Fire، **P1 Infinite HP**، **P1 Unaffected**، **Pull P2 After Cutscene**، **LB Pull P2 (P1)**.
-  - صفحة **LIGHTING / DISPLAY** (اضغط **Tab** أو **F9** داخل القائمة): **Brightness %**، **Gamma**، **Highlight Limit %**، **White Balance (K)**، **HDR** (Low/Medium/High).
-- **LB Pull P2**: اضغط LB بذراع اللاعب الأول لسحب اللاعب الثاني جنبه فوراً (اختياري من F8).
-- **بعد أي مشهد سينمائي**: يُسحب اللاعب الثاني تلقائياً جنب اللاعب الأول، والمشهد يظهر كامل 1920×1080 مكرر على الشاشتين بدون تمطيط.
-- هوك مستقل لهود كل لاعب، منع الود بين اللاعبين (قابل للإيقاف)، إصلاح مصدر تصويب P2، سحب الخطاف في الهواء وإفلاته بزر A، توافق مع مراحل الحملة وإعادة الظهور عند نقاط الحفظ.
+- **تعاون محلي (سبلت سكرين) للحملة**: اللاعب الأول (P1) واللاعب الثاني (P2) داخل نفس المهمة، كل واحد بيد تحكم (P1 = يد 0، P2 = يد 1).
+- **الوضع الافتراضي: شاشة واحدة** 1920×1080 مقسومة نصفين (P1 يسار، P2 يمين).
+- **وضع الشاشتين (اختياري)**: شاشتان 1920×1080 جانب بعض (سطح مكتب 3840×1080) — كل لاعب على شاشته بكامل 1920×1080 بدون تمطيط. الشرح بالأسفل.
+- **القوائم والفيديوهات والعروض**: تظهر 16:9 طبيعية على الشاشة الأساسية وتُنسخ على الثانية (في وضع الشاشتين).
+- **قائمة F8** (تظهر على الشاشتين وتُحفظ في `lp1coop.ini`):
+  - الصفحة الرئيسية: سرعة اللاعب/الـ VS، طول الخطاف، FOV، مؤقت إخفاء الهود، قوة الطلقات، **Screen Layout (شاشة/شاشتين)**، Swap Screens، ذخيرة لا نهائية، T-ENG لا نهائي، حصانة P2، صداقة النيران، P1 Infinite HP، P1 Unaffected، سحب P2 بعد العروض، LB Pull Partner.
+  - صفحة **LIGHTING / DISPLAY** (Tab أو F9): Brightness، Gamma، Highlight Limit، White Balance، HDR (Low/Medium/High).
+- **LB Pull Partner**: LB عند P1 يسحب P2 لمكانه، وLB عند P2 يسحب P1 لمكانه.
+- سحب P2 تلقائياً بعد العروض، تثبيت أسلحة/ذخيرة P2 بعد التشيكبوينت، منع الضرر الودّي (اختياري)، إصلاحات كاميرا/هود P2.
+- **الإعدادات الافتراضية قريبة من اللعبة الأصلية** (سرعة 1.0، طول الخطاف 1200، FOV 50، الهود ثابت، ذخيرة/طاقة/دم طبيعي).
 
 ### المتطلبات
-- Windows 10/11 (64-bit) مع **Lost Planet Colonies** من Steam.
-- تشغيل **`LostPlanetColoniesDX9.exe`** (نسخة DX9) — نسخة DX10 غير مختبرة.
-- ذراعا تحكم (XInput) — اللاعب الأول يدخل كجهاز 0 والثاني كجهاز 1.
-- شاشتان (الأفضل) أو شاشة واحدة بدقة 1920×1080.
-- نسخة احتياطية من مجلد الحفظ قبل أول تشغيل (دائماً فكرة جيدة مع أي مود).
+- Windows 10/11 + **Lost Planet: Extreme Condition – Colonies Edition** من Steam.
+- تشغيل **`LostPlanetColoniesDX9.exe`** (نسخة DX9).
+- يدتان XInput (P1 = pad 0، P2 = pad 1).
+- **شاشة واحدة 1920×1080** للوضع الافتراضي، أو **شاشتان 1920×1080** جانبيّة لوضع الشاشتين.
+- نسخة احتياطية من مجلد الحفظ `%LOCALAPPDATA%\CAPCOM\lostplanetcolonies`.
 
-### التثبيت
-1. حمّل أحدث إصدار من صفحة [Releases](../../releases) (ملف `dinput8.dll` و `lp1coop.ini`).
-2. انسخهما إلى مجلد اللعبة بجانب `LostPlanetColoniesDX9.exe` (مثال: `D:\SteamLibrary\steamapps\common\Lost Planet Colonies\`).
-   - إن كان لديك `dinput8.dll` قديم من نسخة سابقة، احتفظ بنسخة احتياطية منه أولاً.
-3. تأكد أن `lp1coop.ini` يحتوي على:
+### التثبيت والتشغيل الأول
+1. حمّل أحدث إصدار من [Releases](../../releases) (`dinput8.dll` + `lp1coop.ini`).
+2. انسخ `dinput8.dll` و`lp1coop.ini` بجانب `LostPlanetColoniesDX9.exe` (خذ نسخة احتياطية من أي `dinput8.dll` قديم).
+3. تأكد أن `lp1coop.ini` يحتوي:
    ```ini
    [net]
    Split=1
    ```
-   (الملف المرفق في الإصدار مضبوط جاهزاً.)
-4. شغّل `LostPlanetColoniesDX9.exe`. ستظهر قائمة اللعبة الرئيسية 1920×1080 على الشاشتين، وعند بدء المهمة تتحول إلى شاشة اللعب الممتدة.
-5. اضغط **F8** في أي وقت لفتح/إغلاق قائمة الخيارات (الأسهم أعلى/أسفل للاختيار، يسار/يمين للتعديل).
+   والإعدادات الافتراضية فيها `Screens=1` (شاشة واحدة).
+4. شغّل `LostPlanetColoniesDX9.exe`.
+5. اضغط **F8** لفتح قائمة الخيارات (Tab/F9 لصفحة الإضاءة).
 
-> **ملاحظة أمان**: هذا الملف `dinput8.dll` هو مود يعمل بطريقة Proxy/هوكس داخل اللعبة، لذلك قد تظهر تحذيرات من مضاد الفيروسات. الكود المصدري كامل في هذا المستودع ويمكنك بناء الملف بنفسك.
+> اللعبة تحمّل `dinput8.dll` من مجلدها تلقائياً عند التشغيل (نفس أسلوب ASI/proxy). أي نسخة `dinput8.dll` أصلية في المجلد يتم استبدالها — احتفظ بنسخة احتياطية.
 
-### قائمة F8 والخيارات (`lp1coop.ini` → `[options]`)
-> الافتراضيات مضبوطة قريبة من إعدادات اللعبة الأصلية (سرعة 1.0، مدى الخطاف 1200، FOV 50، الهود لا يختفي، ذخيرة وطاقة ودم طبيعي).
-> Defaults are kept close to the original game values.
+### طريقة تشغيل وضع الشاشتين
+وضع الشاشتين اختياري، والافتراضي شاشة واحدة.
 
-| الخيار في القائمة | مفتاح INI | الافتراضي | المدى |
+**المتطلبات:**
+- شاشتان بدقة 1920×1080 لكل واحدة، مرتبتان **جانب بعض** في ويندوز (Extended display، سطح المكتب الوهمي 3840×1080). الشاشتان يجب أن تكونا بنفس الارتفاع/المحاذاة العلوية.
+- تشغيل اللعبة من `LostPlanetColoniesDX9.exe` (DX9).
+
+**التفعيل:**
+1. افتح `lp1coop.ini` بجانب اللعبة وعدّل تحت `[options]`:
+   ```ini
+   Screens=2
+   ```
+   (أو من داخل اللعبة: F8 → `Screen Layout` → `2 screens`، لكن **أعد تشغيل اللعبة** بعد التغيير لأن حجم النافذة/الـ backbuffer يُحدد عند الإقلاع.)
+2. شغّل `LostPlanetColoniesDX9.exe`:
+   - **أثناء اللعب**: نافذة واحدة borderless بحجم 3840×1080 موزعة على الشاشتين؛ P1 على اليسار وP2 على اليمين، كل واحد بكاميرا وهود مستقلين في منتصف شاشته 1920×1080 وبدون تمطيط.
+   - **القوائم/الإيقاف/الفيديوهات/العروض**: تُعرض 1920×1080 بنسبة 16:9 طبيعية على الشاشة الأولى وتُنسخ تلقائياً على الشاشة الثانية (DWM mirror) بدون ضغط.
+3. لو تبي تعكس الشاشتين (P1 يمين / P2 يسار): `SwapScreens=1` تحت `[options]` (أو من F8) وأعد التشغيل.
+4. لإرجاع الوضع الافتراضي (شاشة واحدة): `Screens=1` وأعد التشغيل.
+
+**ملاحظات وضع الشاشتين:**
+- إذا كانت الشاشتان بترتيب مختلف في ويندوز، رتّبهما من إعدادات العرض (Display settings) بحيث تكون الشاشة الأساسية يسار والثانية يمين.
+- في وضع الشاشتين لا تستخدم Fullscreen داخل اللعبة؛ المود يدير النافذة borderless بنفسه.
+- أوقف أي برنامج تحجيم/DPI scaling على الشاشتين إن ظهرت مشاكل أبعاد.
+
+### قائمة F8 (`lp1coop.ini` → `[options]`)
+
+> الافتراضيات مضبوطة قريبة من إعدادات اللعبة الأصلية (سرعة 1.0، طول الخطاف 1200، FOV 50، الهود لا يختفي، ذخيرة/طاقة/دم طبيعي).
+
+| الخيار | مفتاح INI | الافتراضي | المدى |
 |---|---|---|---|
 | Player Speed (x) | `PlayerSpeed` | 1.0 | 0.5 – 4.0 |
 | VS Speed (x) | `VSSpeed` | 1.0 | 0.5 – 4.0 |
@@ -60,94 +83,169 @@ Two-player **local split-screen co-op for the single-player campaign** on one PC
 | HUD Hide (sec) | `HudHideSec` | 0.0 | 0 – 10 (0 = لا يختفي) |
 | Air Pull Speed | `AirPullSpeed` | 30 | 20 – 150 |
 | Shot Power (x) | `ShotPower` | 1.0 | 1.0 – 10.0 |
-| Screen Layout | `Screens` | 2 | 1 أو 2 |
+| Screen Layout | `Screens` | 1 (شاشة واحدة) | 1 أو 2 (شاشتان) |
 | Swap Screens | `SwapScreens` | 0 | 0 أو 1 |
 | Infinite Ammo | `InfiniteAmmo` | 0 | 0 أو 1 |
 | Infinite T-ENG | `InfiniteTeng` | 0 | 0 أو 1 |
 | P2 Invulnerable | `P2Invuln` | 0 | 0 أو 1 |
 | Friendly Fire | `FriendlyFire` | 0 | 0 أو 1 |
-| P1 Infinite HP | `P1InfiniteHP` | 0 | 0 أو 1 (دم لا نهائي مع بقاء تفاعل الضربات) |
-| P1 Unaffected | `P1Unaffected` | 0 | 0 أو 1 (ما يتأثر بأي ضرر أو ارتداد) |
+| P1 Infinite HP | `P1InfiniteHP` | 0 | 0 أو 1 |
+| P1 Unaffected | `P1Unaffected` | 0 | 0 أو 1 |
 | Pull P2 After Cutscene | `PullP2Cutscene` | 1 | 0 أو 1 |
-| LB Pull P2 (P1) | `LbPullP2` | 1 | 0 أو 1 |
+| LB Pull Partner (P1/P2) | `LbPullP2` | 1 | 0 أو 1 |
 | Brightness (%) | `Brightness` | 100 | 30 – 150 |
-| Gamma (darken) | `Gamma` | 1.00 | 0.60 – 3.00 |
+| Gamma | `Gamma` | 1.00 | 0.60 – 3.00 |
 | Highlight Limit (%) | `Highlight` | 100 | 40 – 100 |
 | White Balance (K) | `WhiteBalance` | 6500 | 3500 – 9500 |
 | HDR | `Hdr` | 0 (Low) | 0=Low، 1=Medium، 2=High |
 
-- `[net] Split=1` يفعّل وضع الشاشة المقسومة المحلي (يعطّل كود الشبكة القديم).
-- ملفات السجل: `lp1coop.log` في مجلد اللعبة (يُكتب فوقه/يُضاف إليه)، وعند الانهيار `lp1crash_<pid>.dmp` و `lp1ring_<pid>.log`.
+- `Split=1` تحت `[net]` يشغّل وضع اللعب المحلي (سبلت سكرين) ويعطّل الشبكة.
+- اللوج: `lp1coop.log` بجانب اللعبة، وأحياناً `lp1crash_<pid>.dmp` و`lp1ring_<pid>.log`.
 
 ### البناء من المصدر
-المتطلبات: Visual Studio 2022 Build Tools (أداة `cl.exe` لـ x86).
+يتطلب Visual Studio 2022 Build Tools (x86 `cl.exe`):
 ```bat
 cd src
 build.bat
 ```
-ينتج `src\dinput8.dll`. المشروع يستخدم [MinHook](https://github.com/TsudaKageyu/minhook) (مضمن في `third_party/minhook` بترخيص BSD-2-Clause).
+الناتج `src\dinput8.dll`. يستخدم [MinHook](https://github.com/TsudaKageyu/minhook) المرفق في `third_party/minhook` (رخصة BSD-2-Clause).
 
-### المشاكل المعروفة
-- **مود تجريبي**: قد تظهر أخطاء أو انهيارات غير متوقعة، خصوصاً عند الانتقال بين المناطق أو نقاط الحفظ.
-- **الهود (HUD)**: أحياناً يختفي الهود بعد الانتقال لمنطقة جديدة/نقطة حفظ حتى لو استمر اللعب؛ إذا حصلت هذه المشكلة جرّب إعادة تشغيل المهمة أو إبلاغنا بالسجل (تحت التحقيق).
-- **HDR**: تفعيل HDR من صفحة Lighting قد يغيّر الإضاءة أو يسبب مشاكل عرض؛ الافتراضي Low.
-- نسخة DX10 (`LostPlanetColoniesDX10.exe`) غير مدعومة حالياً.
-- اللعب الجماعي عبر الشبكة/الإنترنت غير مفعّل في وضع الشاشة المقسومة (بقايا كود شبكة قديمة موجودة لكنها غير مستهدفة).
-- اللعبة تحفظ تلقائياً بشكل مشترك بين اللاعبين لأنها نفس العملية؛ احتفظ بنسخة احتياطية من الحفظ.
-- تحديثات اللعبة أو اختلاف نسخة EXE قد تغيّر العناوين الداخلية (Offsets) وتمنع المود من العمل.
+### مشاكل معروفة
+- **رادار P2**: الدائرة والمؤشر يظهران لكن بلا نقاط/أهداف أحياناً.
+- **T-ENG عند P2**: لا ينقص أحياناً (P1 طبيعي).
+- **HDR**: خيار HDR يعمل عبر إعدادات اللعبة؛ قد يحتاج إعادة تشغيل.
+- نسخة DX10 غير مدعومة.
+- المود تجريبي وقد تحدث مشاكل حفظ/استقرار؛ احتفظ بنسخ احتياطية.
 
 ### الدعم
 راجع [SUPPORT.md](SUPPORT.md) أو صفحة الدعم: https://anoos1987.github.io/lp1-colonies-coop/
-
-- ☕ دعم اختياري عبر Ko-fi: https://ko-fi.com/anoos1987
-- 🐞 بلاغات المشاكل والأفكار: [Issues](../../issues)
+- دعم اختياري عبر Ko-fi: https://ko-fi.com/anoos1987
+- البلاغات والأفكار: [Issues](../../issues)
 
 ---
 
 ## English
 
 ### Features
-- **Local split-screen 2-player campaign co-op** in one game process (DX9 build): P1 on their monitor/pad, P2 on theirs.
-- **Two monitors**: one borderless 3840×1080 window spanning both screens (P1 left, P2 right, full screen each). One-monitor split layout is also available from the F8 menu.
-- **Menus & cutscenes**: rendered natively at 1920×1080 and mirrored (DWM thumbnail) onto both monitors without stretching; the wide span is used only during active gameplay.
-- **F8 options overlay** (shown on both monitors, auto-saved to `lp1coop.ini`): main page = player/VS speed, anchor length, air pull speed, FOV, HUD auto-hide delay, shot power, screen layout, swap screens, infinite ammo, infinite T-ENG, P2 invulnerability, friendly fire, P1 Infinite HP, P1 Unaffected, Pull P2 After Cutscene, LB Pull P2. **Tab/F9** opens a separate **LIGHTING / DISPLAY** page: Brightness, Gamma, Highlight Limit, White Balance, HDR (Low/Medium/High).
-- Per-player HUD isolation, optional friendly-fire blocking, P2 shot-origin and camera fixes, in-air grapple pull with A-button release, LB button pulls P2 to P1, automatic P2 pull after cutscenes, checkpoint/stage-transition recovery.
-- **Experimental / may contain bugs**: this is an AI-assisted fan mod; crashes, display glitches or progression issues are possible. Back up saves and report issues with logs.
+- **Local 2-player split-screen campaign co-op** in one game process (DX9 build): both players in the same campaign mission, each with their own controller (P1 = pad 0, P2 = pad 1).
+- **Default: single monitor** 1920×1080 split into two halves (P1 left, P2 right).
+- **Optional two-monitor mode**: two 1920×1080 monitors side by side (3840×1080 virtual desktop), each player gets a full 1920×1080 screen with no stretching. See below.
+- **Menus, videos & cutscenes**: rendered 16:9 at 1920×1080 on the primary monitor and mirrored to the second monitor (two-monitor mode).
+- **F8 options overlay** (saved to `lp1coop.ini`):
+  - Main page: player/VS speed, anchor length, FOV, HUD auto-hide delay, shot power, **Screen Layout (1/2 screens)**, Swap Screens, infinite ammo, infinite T-ENG, P2 invulnerability, friendly fire, P1 Infinite HP, P1 Unaffected, Pull P2 After Cutscene, LB Pull Partner.
+  - **LIGHTING / DISPLAY** page (Tab/F9): Brightness, Gamma, Highlight Limit, White Balance, HDR (Low/Medium/High).
+- **LB Pull Partner**: LB on P1 pulls P2 to P1; LB on P2 pulls P1 to P2.
+- Automatic P2 pull after cutscenes, P2 weapon/ammo persistence across checkpoints, optional friendly-fire blocking, P2 camera/HUD fixes.
+- **Defaults are kept close to the original game** (speed 1.0, anchor 1200, FOV 50, HUD always visible, normal ammo/T-ENG/health).
 
 ### Requirements
-- Windows 10/11, **Lost Planet: Extreme Condition – Colonies Edition** (Steam app 45720).
-- Launch **`LostPlanetColoniesDX9.exe`** (DX9 build; the DX10 build is untested).
+- Windows 10/11 + **Lost Planet: Extreme Condition – Colonies Edition** (Steam app 45720).
+- Launch **`LostPlanetColoniesDX9.exe`** (DX9 build; the DX10 build is not supported).
 - Two XInput controllers (P1 = pad 0, P2 = pad 1).
-- Two monitors recommended (or one 1920×1080 monitor).
-- Back up your save folder first.
+- **One 1920×1080 monitor** for the default single-screen mode, or **two 1920×1080 monitors side by side** for two-monitor mode.
+- Back up your save folder `%LOCALAPPDATA%\CAPCOM\lostplanetcolonies` first.
 
-### Install
+### Install & first run
 1. Download the latest [Release](../../releases) (`dinput8.dll` + `lp1coop.ini`).
-2. Copy both into the game folder next to `LostPlanetColoniesDX9.exe`. Back up any existing `dinput8.dll` first.
-3. Make sure `lp1coop.ini` has `[net] Split=1` (the bundled one is already configured).
-4. Launch `LostPlanetColoniesDX9.exe`, then press **F8** to open the options menu.
+2. Copy both next to `LostPlanetColoniesDX9.exe` (back up any existing `dinput8.dll` first).
+3. Make sure `lp1coop.ini` has:
+   ```ini
+   [net]
+   Split=1
+   ```
+   The bundled defaults use `Screens=1` (single monitor).
+4. Launch `LostPlanetColoniesDX9.exe`.
+5. Press **F8** to open the options menu (Tab/F9 for the lighting page).
+
+> The game loads `dinput8.dll` from its folder automatically on launch (proxy/ASI style). Keep a backup of the original `dinput8.dll`.
+
+### How to use two-monitor mode
+Two-monitor mode is optional; single screen is the default.
+
+**Requirements:**
+- Two monitors, each 1920×1080, arranged **side by side** in Windows Display Settings (Extended desktop, 3840×1080 virtual desktop, aligned top edges).
+- Launch via `LostPlanetColoniesDX9.exe` (DX9).
+
+**Enable:**
+1. Edit `lp1coop.ini` next to the game and set under `[options]`:
+   ```ini
+   Screens=2
+   ```
+   (Or in-game: F8 → `Screen Layout` → `2 screens`, then **restart the game** — the window/backbuffer size is chosen at launch.)
+2. Launch `LostPlanetColoniesDX9.exe`:
+   - **Gameplay**: one borderless 3840×1080 window spanning both monitors; P1 on the left, P2 on the right, each with an independent camera and HUD centered on their own 1920×1080 screen with no stretching.
+   - **Menus / pause / videos / cutscenes**: 1920×1080 16:9 content on monitor 1, mirrored to monitor 2 via DWM, without squashing.
+3. To swap sides (P1 right / P2 left): set `SwapScreens=1` under `[options]` (or F8) and restart.
+4. To return to single-screen: set `Screens=1` and restart.
+
+**Notes:**
+- If Windows orders your monitors differently, rearrange them in Display Settings so the primary monitor is on the left.
+- Don't use in-game Fullscreen in two-monitor mode; the mod manages the borderless window itself.
+- Disable per-monitor DPI scaling if you see sizing issues.
+
+### F8 options (`lp1coop.ini` → `[options]`)
+
+> Defaults are kept close to the original game values.
+
+| Option | INI key | Default | Range |
+|---|---|---|---|
+| Player Speed (x) | `PlayerSpeed` | 1.0 | 0.5 – 4.0 |
+| VS Speed (x) | `VSSpeed` | 1.0 | 0.5 – 4.0 |
+| Anchor Length | `AnchorLength` | 1200 | 1200 – 8000 |
+| FOV (deg) | `Fov` | 50 | 50 – 120 |
+| HUD Hide (sec) | `HudHideSec` | 0.0 | 0 – 10 (0 = never hide) |
+| Air Pull Speed | `AirPullSpeed` | 30 | 20 – 150 |
+| Shot Power (x) | `ShotPower` | 1.0 | 1.0 – 10.0 |
+| Screen Layout | `Screens` | 1 (single monitor) | 1 or 2 (two monitors) |
+| Swap Screens | `SwapScreens` | 0 | 0 or 1 |
+| Infinite Ammo | `InfiniteAmmo` | 0 | 0 or 1 |
+| Infinite T-ENG | `InfiniteTeng` | 0 | 0 or 1 |
+| P2 Invulnerable | `P2Invuln` | 0 | 0 or 1 |
+| Friendly Fire | `FriendlyFire` | 0 | 0 or 1 |
+| P1 Infinite HP | `P1InfiniteHP` | 0 | 0 or 1 |
+| P1 Unaffected | `P1Unaffected` | 0 | 0 or 1 |
+| Pull P2 After Cutscene | `PullP2Cutscene` | 1 | 0 or 1 |
+| LB Pull Partner (P1/P2) | `LbPullP2` | 1 | 0 or 1 |
+| Brightness (%) | `Brightness` | 100 | 30 – 150 |
+| Gamma | `Gamma` | 1.00 | 0.60 – 3.00 |
+| Highlight Limit (%) | `Highlight` | 100 | 40 – 100 |
+| White Balance (K) | `WhiteBalance` | 6500 | 3500 – 9500 |
+| HDR | `Hdr` | 0 (Low) | 0=Low, 1=Medium, 2=High |
+
+- `[net] Split=1` enables local split-screen mode and disables networking.
+- Logs: `lp1coop.log` next to the game, plus `lp1crash_<pid>.dmp` / `lp1ring_<pid>.log` on failure.
 
 ### Build from source
-Requires Visual Studio 2022 Build Tools (x86 `cl.exe`). Run `src\build.bat`; output is `src\dinput8.dll`.
-Uses vendored [MinHook](https://github.com/TsudaKageyu/minhook) (BSD-2-Clause, see `third_party/minhook/LICENSE.txt`).
+Requires Visual Studio 2022 Build Tools (x86 `cl.exe`):
+```bat
+cd src
+build.bat
+```
+Output: `src\dinput8.dll`. Uses vendored [MinHook](https://github.com/TsudaKageyu/minhook) under `third_party/minhook` (BSD-2-Clause).
+
+### Known issues
+- **P2 radar**: the circle/indicator draws but contacts/markers are often missing.
+- **P2 T-ENG**: may not drain for P2 (P1 drains normally).
+- **HDR**: configurable in F9; may require a restart.
+- DX10 executable is not supported.
+- Experimental mod — save/stability issues are possible; keep backups.
 
 ### Support
 See [SUPPORT.md](SUPPORT.md) or the support page: https://anoos1987.github.io/lp1-colonies-coop/
-
-- ☕ Optional donation via Ko-fi: https://ko-fi.com/anoos1987
-- 🐞 Bug reports & ideas: [Issues](../../issues)
+- Optional Ko-fi: https://ko-fi.com/anoos1987
+- Bug reports & ideas: [Issues](../../issues)
 
 ---
 
 ## AI Disclosure
 
-**Built with AI / تم تطوير هذا المشروع بالذكاء الاصطناعي**
+**Built with AI / مبني بمساعدة الذكاء الاصطناعي**
 
-- The mod source code (`src/lp1coop.cpp`), reverse-engineering of game function offsets, crash fixes, option menu, documentation and build scripts were generated with the help of an AI coding agent (**OpenCode** using the **DeepSeek V4.1 Flash** model).
-- A human author (Anas) set the goals and requirements, made design decisions, tested builds live in the game, reported bugs and verified fixes.
-- AI can make mistakes: the software is provided "as is" without warranty (see `LICENSE`). Always keep backups of your game files and saves.
+- The mod source code (`src/lp1coop.cpp`), reverse-engineering offsets, crash fixes, options menu, documentation and build scripts were generated with the help of an AI coding agent (**OpenCode** using **DeepSeek V4.1 Flash**).
+- A human author (Anas) set the goals, made design decisions, tested builds live, reported bugs and verified fixes.
+- AI can make mistakes: the software is provided "as is" without warranty (see `LICENSE`). Always keep backups of game files and saves.
 
 ## License
 - Project code: MIT — see [LICENSE](LICENSE).
 - MinHook (under `third_party/minhook`): BSD 2-Clause — see `third_party/minhook/LICENSE.txt`.
-- This project is unofficial and is not affiliated with or endorsed by Capcom. Lost Planet is a trademark of its respective owner. No game files are included in this repository.
+- Unofficial fan project, not affiliated with or endorsed by Capcom. Lost Planet is a trademark of its respective owner. No game files are included.

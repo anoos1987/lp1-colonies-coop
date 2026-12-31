@@ -21,8 +21,9 @@ Fov=50
 HudHideSec=0.0
 AirPullSpeed=30
 ShotPower=1.0
-; 2 = span both monitors during gameplay, 1 = single monitor
-Screens=2
+; 1 = single monitor (default, 1920x1080 split into two halves)
+; 2 = two-monitor mode: gameplay spans both side-by-side 1920x1080 monitors
+Screens=1
 ; 1 = P1 on right monitor / P2 on left
 SwapScreens=0
 InfiniteAmmo=0

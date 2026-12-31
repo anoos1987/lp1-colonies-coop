@@ -90,7 +90,7 @@ static volatile float g_optFov = 50.0f;           // split-screen camera FOV (de
 static volatile float g_optHudHideSec = 0.0f;     // hide HUD after N seconds without firing (0 = never, vanilla)
 static volatile float g_optAirPullStep = 30.0f;   // air anchor pull step per frame
 static volatile float g_optShotPower = 1.0f;      // player shots damage multiplier (>=1)
-static volatile int g_optTwoScreens = 1;          // 1 = game spans both monitors, 0 = single monitor
+static volatile int g_optTwoScreens = 0;          // 0 = single monitor (default), 1 = span both monitors
 static volatile int g_optSwapScreens = 0;         // 0 = P1 left / P2 right, 1 = P1 right / P2 left
 static volatile int g_optInfiniteAmmo = 0;        // keep mags/total ammo topped up (0 = normal ammo)
 static volatile int g_optInfiniteTeng = 0;        // keep P1 T-ENG full (0 = normal drain)
