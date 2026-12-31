@@ -889,7 +889,12 @@ static bool splitIsFriendlyHit(uint32_t victim, uint32_t raw, const char* where)
 static void clearDeathFlags(uint32_t ch) {
     if (!ch || !charPtrOk(ch)) return;
     *(uint32_t*)(uintptr_t)(ch + 0x114c) &= ~0x1000u;
-    *(uint32_t*)(uintptr_t)(ch + 0xd90) &= ~4u;
+    // 0xd90 bit 0x8000 is the engine's lethal/dead flag (set with bit 2 by 0x67cbe0). The camera's
+    // setTarget (0x6260f0) checks bit 0x8000 and switches the camera controller into its death
+    // camera state 10 (0x621660). Clearing only bit 2 left the camera permanently locked to the
+    // death spot after a mod revive. Also clear +0xbec bit 1 set by 0x67cbe0.
+    *(uint32_t*)(uintptr_t)(ch + 0xd90) &= ~(4u | 0x8000u);
+    if (ptrReadable4(ch + 0xbec)) *(uint32_t*)(uintptr_t)(ch + 0xbec) &= ~2u;
 }
 
 // Keep a player character from reaching life 0 (no Mission Failed, no unit deletion).
@@ -909,7 +914,8 @@ static void restorePlayerChar(uint32_t ch) {
         *(float*)(uintptr_t)(ch + 0x1218) = mx;
         float tengMax = *(float*)(uintptr_t)(ch + 0x1220);
         if (tengMax > 0.0f && tengMax < 1.0e7f) *(float*)(uintptr_t)(ch + 0x1224) = tengMax;
-        *(uint32_t*)(uintptr_t)(ch + 0xd90) &= ~4u;
+        *(uint32_t*)(uintptr_t)(ch + 0xd90) &= ~(4u | 0x8000u);
+        if (ptrReadable4(ch + 0xbec)) *(uint32_t*)(uintptr_t)(ch + 0xbec) &= ~2u;
         *(uint32_t*)(uintptr_t)(ch + 0x114c) &= ~0x1000u;
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
@@ -974,6 +980,41 @@ static void teleportToSafe(uint32_t dst, uint32_t src, float dx) {
 
 static void setCamTarget(uint32_t cam, uint32_t ch) {
     if (cam && ch) ((fn_setTarget)A(GA.setTarget))((void*)(uintptr_t)cam, (void*)(uintptr_t)ch, 0xff, 0.0f);
+}
+
+// Camera death-state watchdog: setTarget (0x6260f0) switches a camera controller to its death
+// camera state 10 (0x621660) when the target character's +0xd90 has bit 0x8000 set. Mod revives
+// used to clear only bit 2, leaving cam1 stuck in state 10 at the place P2 fell/died (camera
+// thousands of units from the character, right screen empty). If a player is alive, not downed,
+// and the camera is still in state 10 far from the character, clear the stale dead flag and
+// retarget the camera (setTarget resets state 10 -> normal state 1).
+static int g_deadCamFixLogs = 0;
+static void recoverStuckDeathCamera(uint32_t ch, uint32_t cam, const char* who) {
+    if (!ch || !cam || !charPtrOk(ch)) return;
+    if (!ptrReadableRange(cam, 0x3c8)) return;
+    if (readU32Safe(cam + 0x3c0) != 0xau) return;
+    uint32_t core = readU32Safe(cam + 0x40);
+    if (!core || !ptrReadableRange(core, 0x58)) return;
+    float px = 0, py = 0, pz = 0, cx = 0, cy = 0, cz = 0, life = 0;
+    __try {
+        px = *(float*)(uintptr_t)(ch + 0x30); py = *(float*)(uintptr_t)(ch + 0x34); pz = *(float*)(uintptr_t)(ch + 0x38);
+        cx = *(float*)(uintptr_t)(core + 0x30); cy = *(float*)(uintptr_t)(core + 0x34); cz = *(float*)(uintptr_t)(core + 0x38);
+        life = *(float*)(uintptr_t)(ch + 0x1218);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return; }
+    float dx = cx - px, dy = cy - py, dz = cz - pz;
+    float d2 = dx * dx + dy * dy + dz * dz;
+    if (!(life > 0.0f) || g_localDown || g_remoteDown) return; // real death/downed state: leave it alone
+    if (d2 < 1500.0f * 1500.0f) return;
+    uint32_t d90 = readU32Safe(ch + 0xd90);
+    __try {
+        if (d90 & 0x8000u) *(uint32_t*)(uintptr_t)(ch + 0xd90) = d90 & ~0x8000u;
+        if (ptrReadable4(ch + 0xbec)) *(uint32_t*)(uintptr_t)(ch + 0xbec) &= ~2u;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    setCamTarget(cam, ch);
+    if (g_deadCamFixLogs < 20) {
+        g_deadCamFixLogs++;
+        logf("camera watchdog (%s): cam=%08x stuck in state 10 %.0f units from ch=%08x (life=%.0f d90=%08x) -> cleared dead flag + retarget", who, cam, sqrtf(d2), ch, life, d90);
+    }
 }
 
 static void doRespawn(bool bumpSeq) {
@@ -5115,6 +5156,8 @@ static void tick() {
         }
         g_cam1 = *(uint32_t*)(p1 + 0x164);
         if (g_splitScreen) {
+            recoverStuckDeathCamera(ch0, g_cam0, "P1");
+            recoverStuckDeathCamera(ch1, g_cam1, "P2");
             ensureSplitHud(p1);
             // Ensure P2's camera gets the per-player camera preset table (0x616d30 is gated on
             // isLocalPlayer, which is now true for slot 1 in split mode). Log once per camera ptr.
