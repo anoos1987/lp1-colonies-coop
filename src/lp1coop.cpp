@@ -740,6 +740,10 @@ static bool charPtrOk(uint32_t ch) {
     if ((vt & 0x00ffffffu) == 0x00c1bbccu) return false;
     return true;
 }
+static uint32_t readU32Safe(uint32_t va) {
+    if (!ptrReadable4(va)) return 0;
+    __try { return *(uint32_t*)(uintptr_t)va; } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
 // Block the optional LB pull while the engine is in a transition/death state. Pulling a player who
 // just fell/died interrupts the engine's checkpoint/character rebuild (STAGE RESET storms) and can
 // leave the HUD detached. Wait until both players are alive and the stage is settled.
@@ -756,11 +760,6 @@ static bool splitPullBlocked(uint32_t ch0, uint32_t ch1) {
         l1 = *(float*)(uintptr_t)(ch1 + 0x1218);
     } __except (EXCEPTION_EXECUTE_HANDLER) { return true; }
     return !(l0 > 0.0f) || !(l1 > 0.0f);
-}
-
-static uint32_t readU32Safe(uint32_t va) {
-    if (!ptrReadable4(va)) return 0;
-    __try { return *(uint32_t*)(uintptr_t)va; } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 // Extra validity for a character we are about to mirror transforms into: the aim sub-object
 // at char+0x161c (when present) must be aligned and readable (a freed char block holds 0x25 fill
