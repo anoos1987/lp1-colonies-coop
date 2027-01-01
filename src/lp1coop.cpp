@@ -3587,13 +3587,8 @@ static void splitFillEntry1(uint32_t pad) {
     ((fn_copyPad)A(0x5ebe50))((void*)pad, nullptr, 1, 1);
 }
 
-static void __fastcall hkReadPad(void* self, void* edx) {
-    // The engine's caller (clearDeadRefs 0x95e0e0) expects ecx to still hold this PlPad pointer when
-    // readPad returns (the original 0x95d600 leaves ecx=self). Our hook's post-processing below
-    // clobbers ecx, which crashed at 0x95e1da (write [ecx+8]) whenever the PDA/message object
-    // (player+0x174, byte +0x28 bit 1) was active - e.g. opening the PDA with controller Back/View
-    // or Select. Keep self in a volatile local and restore ecx as the very last instruction.
-    void* volatile retSelf = self;
+static volatile int g_viewPressP1 = 0, g_viewPressP2 = 0; // View/Select (pad mask bit 0x80000000) edge latched in readPad
+static void __fastcall hkReadPadImpl(void* self, void* edx) {
     if (g_activated && g_ctrl1) {
         uint32_t idx = *(uint32_t*)((uint8_t*)self + 4);
         if (idx == 1 && g_splitScreen) {
@@ -3647,6 +3642,17 @@ static void __fastcall hkReadPad(void* self, void* edx) {
     orig_readPad(self, nullptr);
     if (g_activated) {
         uint32_t idx = *(uint32_t*)((uint8_t*)self + 4);
+        // View/Select button = bit 0x80000000 in masks 0/1/3/4 (verified with live pad trace:
+        // XInput Back 0x20 -> masks m0=m1=m3=m4=0x80000000). In split mode repurpose it: consume
+        // the bit so the engine never opens the PDA (old clearDeadRefs branch at 0x95e1da), and
+        // latch a flag for tick() to copy P1's weapon loadout to P2.
+        if (g_splitScreen && idx <= 1) {
+            uint32_t* m = (uint32_t*)((uint8_t*)self + 0x08);
+            if (m[0] & 0x80000000u) {
+                if (idx == 0) g_viewPressP1 = 1; else g_viewPressP2 = 1;
+                for (int i = 0; i < 5; i++) m[i] &= ~0x80000000u;
+            }
+        }
         if (idx == 0) {
             uint8_t* b = (uint8_t*)self;
             if (!g_localDown) applyLocalRbSideJump(self); else g_prevLocalRb = 0;
@@ -3668,7 +3674,22 @@ static void __fastcall hkReadPad(void* self, void* edx) {
         g_prevLocalRb = 0;
         g_prevLocalRb1 = 0;
     }
-    __asm { mov ecx, retSelf }
+}
+
+// Naked hook wrapper: the engine's caller (clearDeadRefs 0x95e0e0) expects ecx == self (the PlPad
+// pointer) when readPad returns; the original 0x95d600 leaves ecx=self. The C++ impl's stack-cookie
+// epilogue clobbers ecx after any inline-asm restore, so restore ecx here after the call with no
+// compiler-generated code after it. Without this, opening the PDA/message object crashed at 0x95e1da.
+extern "C" void (__fastcall *g_readPadImplPtr)(void*, void*) = hkReadPadImpl;
+extern "C" __declspec(naked) void __fastcall hkReadPad(void* self, void* edx) {
+    __asm {
+        push ecx
+        push edx
+        call dword ptr [g_readPadImplPtr]
+        pop edx
+        pop ecx
+        ret
+    }
 }
 
 // ---------------- P2 void-fall protection (last-grounded rescue + host/client sync) ----------------
@@ -4911,6 +4932,56 @@ static void restoreP2Loadout(uint32_t ch) {
     logf("P2 loadout restored: char=%08x slots=%d created=%d failed=%d", ch, restored, created, failed);
 }
 
+// Copy P1's current weapon loadout (slot -> weapon type + clip/total ammo) to P2. Triggered by the
+// repurposed View/Select button in split mode. Mirrors the engine's own loadout construction
+// (createCharacter 0x6273bf): factory 0x66e1f0(typeId), set active/equipped flags (+0xbec bit31,
+// +0xd86=1, +0x1154), set ammo, then attachWeaponToSlot 0x67ef30.
+static int g_viewCopyLogs = 0;
+static void copyP1LoadoutToP2(uint32_t ch0, uint32_t ch1) {
+    if (!ch0 || !ch1 || ch0 == ch1 || !charPtrOk(ch0) || !charPtrOk(ch1)) return;
+    if (!ptrReadableRange(ch0 + 0xdb0, 32) || !ptrReadableRange(ch1 + 0xdb0, 32)) return;
+    int copied = 0, created = 0, failed = 0;
+    for (int s = 0; s < 8; s++) {
+        uint32_t w0 = readU32Safe(ch0 + 0xdb0 + s * 4);
+        uint32_t tid0 = 0;
+        if (!weaponObjInfo(w0, &tid0)) continue;
+        uint16_t clip0 = 0, total0 = 0;
+        __try {
+            clip0 = *(uint16_t*)(uintptr_t)(w0 + 0x1982);
+            total0 = *(uint16_t*)(uintptr_t)(w0 + 0x1984);
+        } __except (EXCEPTION_EXECUTE_HANDLER) { continue; }
+        uint32_t w1 = readU32Safe(ch1 + 0xdb0 + s * 4);
+        uint32_t tid1 = 0;
+        if (weaponObjInfo(w1, &tid1) && tid1 == tid0) {
+            __try {
+                if (ptrReadableRange(w1 + 0x1982, 4)) {
+                    *(uint16_t*)(uintptr_t)(w1 + 0x1982) = clip0;
+                    *(uint16_t*)(uintptr_t)(w1 + 0x1984) = total0;
+                }
+            } __except (EXCEPTION_EXECUTE_HANDLER) {}
+            copied++;
+            continue;
+        }
+        __try {
+            uint32_t wp = ((fn_newWeaponByType)A(0x66e1f0))(tid0);
+            if (!wp || !weaponObjInfo(wp, nullptr)) { failed++; continue; }
+            *(uint32_t*)(uintptr_t)(wp + 0xbec) |= 0x80000000u;
+            *(uint8_t*)(uintptr_t)(wp + 0xd86) = 1;
+            *(uint8_t*)(uintptr_t)(wp + 0x1154) = *(uint8_t*)(uintptr_t)(ch0 + 0x19);
+            if (ptrReadableRange(wp + 0x1982, 4)) {
+                *(uint16_t*)(uintptr_t)(wp + 0x1982) = clip0;
+                *(uint16_t*)(uintptr_t)(wp + 0x1984) = total0;
+            }
+            if (orig_attachWeapon) orig_attachWeapon((void*)(uintptr_t)ch1, nullptr, wp, (uint32_t)s);
+            created++; copied++;
+        } __except (EXCEPTION_EXECUTE_HANDLER) { failed++; }
+    }
+    if (g_viewCopyLogs < 30) {
+        g_viewCopyLogs++;
+        logf("view-copy: P1 loadout -> P2 ch0=%08x ch1=%08x copied=%d created=%d failed=%d", ch0, ch1, copied, created, failed);
+    }
+}
+
 static void resetStageCoopState() {
     g_activated = 0; g_ctrl1 = 0; g_char1 = 0; g_char0 = 0; g_ctrl0 = 0; g_cam0 = 0; g_cam1 = 0;
     g_splitP2Creating = false; g_splitCamCfgDone = 0;
@@ -5124,6 +5195,17 @@ static void tick() {
         if (g_char1 != ch1) {
             g_char1 = ch1;
             if (g_p2LoadoutHas && g_p2LoadoutForChar != ch1) restoreP2Loadout(ch1);
+        }
+        // View/Select button (repurposed in split mode): copy P1's weapon loadout to P2.
+        if (g_viewPressP1 || g_viewPressP2) {
+            int who = g_viewPressP1 ? 1 : 2;
+            g_viewPressP1 = 0; g_viewPressP2 = 0;
+            if ((int32_t)(nowMs - g_settleUntil) >= 0 && !splitCutsceneActive() && !splitMenuActive()) {
+                copyP1LoadoutToP2(ch0, ch1);
+                logf("view button (P%d): P1 loadout copied to P2", who);
+            } else {
+                logf("view button (P%d): ignored during transition/cutscene", who);
+            }
         }
         // Optional LB pull (both directions): LB on P1's pad pulls P2 next to P1; LB on P2's pad pulls
         // P1 next to P2. PlPad is embedded at cPlayer+0xc0; its held button mask 0 is at p+0xc8.
