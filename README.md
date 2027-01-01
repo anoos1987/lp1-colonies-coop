@@ -19,7 +19,7 @@ Two-player **local split-screen co-op for the single-player campaign** on one PC
 - **وضع الشاشتين (اختياري)**: شاشتان 1920×1080 جانب بعض (سطح مكتب 3840×1080) — كل لاعب على شاشته بكامل 1920×1080 بدون تمطيط. الشرح بالأسفل.
 - **القوائم والفيديوهات والعروض**: تظهر 16:9 طبيعية على الشاشة الأساسية وتُنسخ على الثانية (في وضع الشاشتين).
 - **قائمة F8** (تظهر على الشاشتين وتُحفظ في `lp1coop.ini`):
-  - الصفحة الرئيسية: سرعة اللاعب/الـ VS، طول الخطاف، FOV، مؤقت إخفاء الهود، قوة الطلقات، **Screen Layout (شاشة/شاشتين)**، Swap Screens، ذخيرة لا نهائية، T-ENG لا نهائي، حصانة P2، صداقة النيران، P1 Infinite HP، P1 Unaffected، سحب P2 بعد العروض، LB Pull Partner.
+  - الصفحة الرئيسية: سرعة اللاعب/الـ VS، طول الخطاف، FOV، مؤقت إخفاء الهود، قوة الطلقات، **Screen Layout (شاشة/شاشتين)**، Swap Screens، **Split Orientation (يمين/يسار أو فوق/تحت)**، ذخيرة لا نهائية، T-ENG لا نهائي، حصانة P2، صداقة النيران، P1 Infinite HP، P1 Unaffected، سحب P2 بعد العروض، LB Pull Partner.
   - صفحة **LIGHTING / DISPLAY** (Tab أو F9): Brightness، Gamma، Highlight Limit، White Balance، HDR (Low/Medium/High)، Windows HDR (تشغيل/إطفاء HDR حق ويندوز).
 - **LB Pull Partner**: LB عند P1 يسحب P2 لمكانه، وLB عند P2 يسحب P1 لمكانه.
 - **ثبات تجهيز P2**: P2 يحتفظ بأسلحته وذخيرته بعد التشيكبوينت/انتقال المرحلة (مجرب حياً).
@@ -28,6 +28,8 @@ Two-player **local split-screen co-op for the single-player campaign** on one PC
 - **Infinite Ammo** يشمل بعد مدفع الـCannon الداخلي للآلي الجديد (uVs53) — يرجع يتعبى 30.
 - **ثبات**: إعادة بناء/ربط الـHUD للاعبين بعد أي STAGE RESET، ومنع سحب LB وقت الكت سين/الموت/انتقال المرحلة.
 - سحب P2 تلقائياً بعد العروض، منع الضرر الودّي (اختياري)، إصلاحات كاميرا/هود P2.
+- **وضع فوق/تحت** (`SplitHorizontal=1` أو من F8 ← Split Orientation): P2 تحت P1. كل نافذة 1920×540، فالهود يتصغّر تلقائياً إلى 75% بنِسب صحيحة (بدون تمطيط)، ومجموعة الرادار تصغر إلى 55% في الزاوية أعلى-يمين، والأداء ~60 إطار (هوك الهود محسّن).
+- **سحب P2 تلقائياً بعد STAGE RESET / Mission Select**: P2 يُسحب جنب P1 بعد تحميل المرحلة أو تغيير المهمة أو إعادة تبنّي P2، فما يظل في موقع المهمة القديمة.
 - **الإعدادات الافتراضية قريبة من اللعبة الأصلية** (سرعة 1.0، طول الخطاف 1200، FOV 50، الهود ثابت، ذخيرة/طاقة/دم طبيعي).
 
 ### المتطلبات
@@ -90,6 +92,7 @@ Two-player **local split-screen co-op for the single-player campaign** on one PC
 | Shot Power (x) | `ShotPower` | 1.0 | 1.0 – 10.0 |
 | Screen Layout | `Screens` | 1 (شاشة واحدة) | 1 أو 2 (شاشتان) |
 | Swap Screens | `SwapScreens` | 0 | 0 أو 1 |
+| Split Orientation | `SplitHorizontal` | 0 (يمين/يسار) | 0 = يمين/يسار، 1 = فوق/تحت |
 | Infinite Ammo | `InfiniteAmmo` | 0 | 0 أو 1 |
 | Infinite T-ENG | `InfiniteTeng` | 0 | 0 أو 1 |
 | P2 Invulnerable | `P2Invuln` | 0 | 0 أو 1 |
@@ -137,7 +140,7 @@ build.bat
 - **Optional two-monitor mode**: two 1920×1080 monitors side by side (3840×1080 virtual desktop), each player gets a full 1920×1080 screen with no stretching. See below.
 - **Menus, videos & cutscenes**: rendered 16:9 at 1920×1080 on the primary monitor and mirrored to the second monitor (two-monitor mode).
 - **F8 options overlay** (saved to `lp1coop.ini`):
-  - Main page: player/VS speed, anchor length, FOV, HUD auto-hide delay, shot power, **Screen Layout (1/2 screens)**, Swap Screens, infinite ammo, infinite T-ENG, P2 invulnerability, friendly fire, P1 Infinite HP, P1 Unaffected, Pull P2 After Cutscene, LB Pull Partner.
+  - Main page: player/VS speed, anchor length, FOV, HUD auto-hide delay, shot power, **Screen Layout (1/2 screens)**, Swap Screens, **Split Orientation (Left/Right or Top/Bottom)**, infinite ammo, infinite T-ENG, P2 invulnerability, friendly fire, P1 Infinite HP, P1 Unaffected, Pull P2 After Cutscene, LB Pull Partner.
   - **LIGHTING / DISPLAY** page (Tab/F9): Brightness, Gamma, Highlight Limit, White Balance, HDR (Low/Medium/High), Windows HDR (On/Off toggle for Windows HDR).
 - **LB Pull Partner**: LB on P1 pulls P2 to P1; LB on P2 pulls P1 to P2.
 - **P2 loadout persistence**: P2 keeps his weapon loadout and ammo across checkpoints/stage resets (live-verified).
@@ -146,6 +149,10 @@ build.bat
 - **Infinite Ammo** also covers the new Vital Suit (uVs53) internal Cannon (refilled to 30).
 - **Stability**: HUD objects for both players are rebuilt/re-registered after stage resets; LB pull is ignored during cutscenes/death/stage transitions.
 - Automatic P2 pull after cutscenes, optional friendly-fire blocking, P2 camera/HUD fixes.
+- **Top/Bottom split orientation** (`SplitHorizontal=1` or F8 → Split Orientation): P2 below P1. Each viewport is 1920×540, so the HUD is automatically scaled to 75% with correct proportions (no horizontal stretch), the radar cluster is scaled to 55% in the top-right corner, and the game runs at ~60 fps (optimized HUD hook).
+- **Automatic P2 pull after stage reset / Mission Select**: P2 is pulled next to P1 after a stage load, Mission Select change, or P2 re-adopt so he never stays behind at the old mission position.
+- **Top/Bottom split orientation** (`SplitHorizontal=1` or F8 → Split Orientation): P2 below P1. Each viewport is 1920×540, so the HUD is automatically scaled to 75% with correct proportions (no horizontal stretch), the radar cluster is scaled to 55% in the top-right corner, and the game runs at ~60 fps (optimized HUD hook).
+- **Automatic P2 pull after stage reset / Mission Select**: P2 is pulled next to P1 after a stage load, Mission Select change, or P2 re-adopt so he never stays behind at the old mission position.
 - **Defaults are kept close to the original game** (speed 1.0, anchor 1200, FOV 50, HUD always visible, normal ammo/T-ENG/health).
 
 ### Requirements
@@ -208,6 +215,7 @@ Two-monitor mode is optional; single screen is the default.
 | Shot Power (x) | `ShotPower` | 1.0 | 1.0 – 10.0 |
 | Screen Layout | `Screens` | 1 (single monitor) | 1 or 2 (two monitors) |
 | Swap Screens | `SwapScreens` | 0 | 0 or 1 |
+| Split Orientation | `SplitHorizontal` | 0 (Left/Right) | 0 = Left/Right, 1 = Top/Bottom |
 | Infinite Ammo | `InfiniteAmmo` | 0 | 0 or 1 |
 | Infinite T-ENG | `InfiniteTeng` | 0 | 0 or 1 |
 | P2 Invulnerable | `P2Invuln` | 0 | 0 or 1 |

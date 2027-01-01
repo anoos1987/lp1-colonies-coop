@@ -3115,6 +3115,7 @@ static DWORD WINAPI monitorThread(LPVOID) {
 static float rescueLift();
 static bool rescueCharLocal(uint32_t ch, uint32_t teamCh, bool preferTeam, const char* reason, unsigned char outBlock[RESCUE_BLOCK], float outPos[3]);
 static void sendRescueMsg(uint32_t kind, const unsigned char* block, const float* pos);
+static void resetStageCoopState();
 static void processLiveCommands() {
     char line[192];
     for (;;) {
@@ -3217,6 +3218,17 @@ static void processLiveCommands() {
             if (g_char0 && g_char1) { teleportNextTo(g_char1, g_char0, 500.0f); restorePlayerChar(g_char1); logf("cmd: char1 teleported next to char0"); }
         } else if (strcmp(line, "tp1to2") == 0) {
             if (g_char0 && g_char1) { teleportNextTo(g_char0, g_char1, 500.0f); restorePlayerChar(g_char0); logf("cmd: char0 teleported next to char1"); }
+        } else if (strcmp(line, "simstage") == 0) {
+            // Test aid: shove P2 far away, then reset co-op state like a stage transition so tick takes
+            // the existing-slot adopt path and the scheduled stage pull must bring P2 back next to P1.
+            if (g_splitScreen && g_activated && g_char0 && g_char1) {
+                __try {
+                    float* p1pos = (float*)(uintptr_t)(g_char1 + 0x30);
+                    p1pos[0] += 5000.0f;
+                } __except (EXCEPTION_EXECUTE_HANDLER) {}
+                resetStageCoopState();
+                logf("cmd: simstage -> moved P2 +5000x, reset state (adopt path)");
+            }
         } else if (strncmp(line, "set ", 4) == 0) {
             char key[64] = {0}; int val = 0;
             if (sscanf_s(line + 4, "%63s %d", key, (unsigned)sizeof(key), &val) >= 1) {
@@ -3231,7 +3243,7 @@ static void processLiveCommands() {
         } else if (strcmp(line, "reloadhot") == 0) {
             g_hotReloadReq = 1;
         } else if (strcmp(line, "help") == 0) {
-            logf("cmd help: status | flags | weapons | pickup <hexId> [dx dy dz] | toast <text> | revive | testp2 | recall2 | tp2to1 | tp1to2 | set enemySync|stateSync|cutSync|p2invuln|leash|voidprot <n> | reloadhot | help");
+            logf("cmd help: status | flags | weapons | pickup <hexId> [dx dy dz] | toast <text> | revive | testp2 | recall2 | tp2to1 | tp1to2 | simstage | set enemySync|stateSync|cutSync|p2invuln|leash|voidprot <n> | reloadhot | help");
         } else {
             logf("cmd: unknown '%s'", line);
         }
@@ -4835,27 +4847,76 @@ static void applyRenderModeSize() {
     uint32_t sm = readU32Safe(0xd28330);
     if (sm < 0x10000u || !ptrReadableRange(sm + 0x44, 0x14)) return;
     bool liveSplit = g_activated && splitGameplayLive() && !splitCutsceneActive() && !splitMenuActive();
-    uint32_t tw = liveSplit ? (uint32_t)g_actualBackbufferW : 1920u;
-    uint32_t th = liveSplit ? (uint32_t)g_actualBackbufferH : 1080u;
     uint32_t* p = (uint32_t*)(uintptr_t)(sm + 0x44);
-    // +0x44/+0x48: UI/native logical size (1920x1080 in menus/videos, 3840 gameplay).
-    // +0x50/+0x54: render/composite size, always the full 3840x1080 backbuffer so the 3840 scene
-    // RT is composited 1:1 (no half-size squeeze).
+    // +0x44/+0x48: render resolution (actual backbuffer/render target size); +0x50/+0x54: canvas
+    // size read by viewport helper 0x4450c0 for mode regions and aspect. Native frames render onto
+    // a 1920x1080 canvas inside the 3840x1080 backbuffer (left half = monitor 1, mirrored to
+    // monitor 2 by DWM); gameplay uses the full 3840x1080 canvas (split modes 4/5 or 2/3).
     uint32_t bw = (uint32_t)g_actualBackbufferW, bh = (uint32_t)g_actualBackbufferH;
-    if (p[0] != tw || p[1] != th || p[3] != bw || p[4] != bh) {
+    uint32_t cw = liveSplit ? bw : 1920u;
+    uint32_t ch = liveSplit ? bh : 1080u;
+    if (p[0] != bw || p[1] != bh || p[3] != cw || p[4] != ch) {
         static int s_modeLogs = 0;
-        if (s_modeLogs < 16) { s_modeLogs++; logf("mode size: screen manager %ux%u/%ux%u -> %ux%u/%ux%u (%s)", p[0], p[1], p[3], p[4], tw, th, bw, bh, liveSplit ? "gameplay 3840" : "native 1920"); }
-        p[0] = tw; p[1] = th; p[3] = bw; p[4] = bh;
+        if (s_modeLogs < 16) { s_modeLogs++; logf("mode size: screen manager %ux%u/%ux%u -> %ux%u/%ux%u (%s)", p[0], p[1], p[3], p[4], bw, bh, cw, ch, liveSplit ? "gameplay 3840" : "native 1920"); }
+        p[0] = bw; p[1] = bh; p[3] = cw; p[4] = ch;
     }
 }
 
 static void enforceScreenManagerSize();
 
+// Title, pause, results, hints and cutscenes must be one native frame, not the split gameplay
+// viewports. Opening / new-game cutscenes run while g_activated is still 0, so this must not
+// require an active co-op session. Two-monitor title/video is included: the span is 32:9 until a
+// live split session exists.
+static bool splitNativeFrame() {
+    if (!g_splitScreen) return false;
+    if (splitCutsceneActive() || splitMenuActive()) return true;
+    if (g_optTwoScreens && !splitGameplayLive()) return true;
+    return false;
+}
+// 0x4450c0 builds the fullscreen rect from screen manager +0x50/+0x54. On a 3840x1080 span that
+// rect is 32:9, so mode 0 stretches a 16:9 cinematic across both monitors. Report a 16:9 width
+// only for the duration of sCamera::update, then put the composite size back.
+struct NativeSpanSave { uint32_t w, h; int changed; };
+static NativeSpanSave narrowSpanForNative() {
+    NativeSpanSave s = { 0, 0, 0 };
+    if (!g_optTwoScreens) return s;
+    uint32_t sm = readU32Safe(0xd28330);
+    if (sm < 0x10000u || !ptrReadableRange(sm + 0x50, 8)) return s;
+    uint32_t* wh = (uint32_t*)(uintptr_t)(sm + 0x50);
+    if (wh[1] < 64 || wh[0] * 9u <= wh[1] * 20u) return s;
+    s.w = wh[0]; s.h = wh[1]; s.changed = 1;
+    uint32_t nw = wh[1] * 16u / 9u;
+    if (nw < 64) nw = wh[0] / 2u;
+    wh[0] = nw;
+    static int s_logs = 0;
+    if (s_logs < 8) { s_logs++; logf("native span: screen %ux%u -> %ux%u for this camera update", s.w, s.h, nw, s.h); }
+    return s;
+}
+static void restoreSpanAfterNative(NativeSpanSave s) {
+    if (!s.changed) return;
+    uint32_t sm = readU32Safe(0xd28330);
+    if (sm < 0x10000u || !ptrReadableRange(sm + 0x50, 8)) return;
+    uint32_t* wh = (uint32_t*)(uintptr_t)(sm + 0x50);
+    wh[0] = s.w;
+    wh[1] = s.h;
+}
+// Mode 0 + hide vp1, before sCamera::update reads the mode. Safe with g_activated==0.
+static void splitForceNativeModes(uint32_t sc) {
+    if (sc < 0x10000u || !ptrReadableRange(sc + 0x30, 0x580)) return;
+    uint8_t* vp0 = (uint8_t*)(uintptr_t)(sc + 0x30);
+    uint8_t* vp1 = (uint8_t*)(uintptr_t)(sc + 0x30 + 0x560);
+    *(uint32_t*)(vp0 + 0x0c) |= 0x497u;
+    *(uint8_t*)(vp0 + 0x10) = 1;
+    *(uint8_t*)(vp0 + 0x13) = 0;
+    *(uint8_t*)(vp1 + 0x10) = 0;
+}
+
 static void splitApplyViewports(uint32_t sc, const char* where) {
     if (!g_splitScreen || !g_activated) return;
-    // Full-screen menus (pause/results/hints): leave the engine's viewports alone. A cutscene can also
-    // carry the menu freeze bits, so check the cutscene flag first (handled below as fullscreen vp0).
-    if (!splitCutsceneActive() && splitMenuActive()) return;
+    // Stale g_activated after returning to the title must not re-apply split modes. Menus and
+    // cutscenes are handled below as a single native viewport.
+    if (!splitGameplayLive() && !splitCutsceneActive() && !splitMenuActive()) return;
     if (sc < 0x10000u || !ptrReadableRange(sc, 0x2b50)) return;
     // Resolve the LIVE camera cores from the area/player slots every frame. Cached g_cam0/g_cam1 go stale
     // as soon as the engine tears down a stage, so they must never be fed back into a viewport.
@@ -4880,24 +4941,22 @@ static void splitApplyViewports(uint32_t sc, const char* where) {
                  where, p1, ptrReadableRange(p1 + 8, 2) ? *(uint16_t*)(uintptr_t)(p1 + 8) : 0, ctrl1, ch1, cam1, core1, (int)ok1);
         }
     }
-    // Mid-mission cutscene: the engine plays the cinematic through P1's camera controller, but the
-    // viewports are still left in split mode (vp0 mode 4 / vp1 mode 5), so the cutscene would render
-    // only in the left half while the right half keeps showing P2's gameplay camera. Restore a single
-    // fullscreen viewport 0 (mode 0, full region) with P1's cinematic camera and hide vp1, so the
-    // cutscene shows as one native 1920x1080 frame (then mirrored to the second monitor by wndThread).
-    if (splitCutsceneActive()) {
+    // Cutscene or pause/menu: one native viewport. Leaving the split modes in place (the old
+    // early-return) made the pause overlay draw twice, side by side, because orig_camUpdate rebuilt
+    // left/right regions from modes 4/5. Bind P1's camera only for a cutscene; menus keep the
+    // engine's own camera. The 32:9 span clamp happens around orig_camUpdate, not here.
+    if (splitCutsceneActive() || splitMenuActive()) {
         uint32_t vpFlagsCut = *(uint32_t*)(vp0 + 0x0c) | 0x497u;
-        if (ok0) {
-            *(uint32_t*)(vp0 + 0x04) = core0;
-            *(uint32_t*)(vp0 + 0x0c) = vpFlagsCut;
-            *(uint8_t*)(vp0 + 0x10) = 1;     // visible
-            *(uint8_t*)(vp0 + 0x13) = 0;     // mode 0 = fullscreen
-        }
-        *(uint8_t*)(vp1 + 0x10) = 0;         // hide the second split viewport during the cutscene
-        static int cutVpLogs = 0;
-        if (cutVpLogs < 8) {
-            cutVpLogs++;
-            logf("split cutscene vp: vp0 fullscreen ok0=%d cam0=%08x core0=%08x vp1 hidden", (int)ok0, cam0, core0);
+        if (splitCutsceneActive() && ok0) *(uint32_t*)(vp0 + 0x04) = core0;
+        *(uint32_t*)(vp0 + 0x0c) = vpFlagsCut;
+        *(uint8_t*)(vp0 + 0x10) = 1;
+        *(uint8_t*)(vp0 + 0x13) = 0;
+        *(uint8_t*)(vp1 + 0x10) = 0;
+        static int nativeVpLogs = 0;
+        if (nativeVpLogs < 12) {
+            nativeVpLogs++;
+            logf("split native vp (%s): cut=%d menu=%d ok0=%d cam0=%08x core0=%08x vp1 hidden",
+                 where, (int)splitCutsceneActive(), (int)splitMenuActive(), (int)ok0, cam0, core0);
         }
         return;
     }
@@ -4920,23 +4979,37 @@ static void splitApplyViewports(uint32_t sc, const char* where) {
     // renders as black/white silhouettes + noise. Mirror vp0's flags onto vp1 (live test 18:20: vp1 flags
     // 0x97/0x497 -> right half renders correctly).
     uint32_t vpFlags = *(uint32_t*)(vp0 + 0x0c) | 0x497u;
+    // Engine region modes in 0x4450c0: 4/5 = left/right, 2/3 = top/bottom. Setting the native
+    // top/bottom modes BEFORE sCamera::update makes it compute the region from the live screen
+    // size (+0x50/+0x54) AND write core+0x20 aspect from that region. The old post-update rewrite
+    // used vp1+0x1c (stale 3840 after a two-monitor span) and left the tall left/right aspect in
+    // place, so the radar became a tall oval and the HUD sat on the wrong aspect.
+    uint8_t mode0 = g_optSplitHorizontal ? 2 : 4;
+    uint8_t mode1 = g_optSplitHorizontal ? 3 : 5;
     if (ok0) {
-        // left half: P1 camera
         *(uint32_t*)(vp0 + 0x04) = core0;
         *(uint32_t*)(vp0 + 0x0c) = vpFlags;
-        *(uint8_t*)(vp0 + 0x10) = 1;     // visible
-        *(uint8_t*)(vp0 + 0x13) = 4;     // mode 4 = left half
+        *(uint8_t*)(vp0 + 0x10) = 1;
+        *(uint8_t*)(vp0 + 0x13) = mode0;
     } else {
         splitClearStaleVpCam(vp0);
     }
     if (ok1) {
-        // right half: P2 camera (same flags as vp0 so the full lighting pass set runs for P2 too)
         *(uint32_t*)(vp1 + 0x04) = core1;
         *(uint32_t*)(vp1 + 0x0c) = vpFlags;
         *(uint8_t*)(vp1 + 0x10) = 1;
-        *(uint8_t*)(vp1 + 0x13) = 5;     // mode 5 = right half
+        *(uint8_t*)(vp1 + 0x13) = mode1;
     } else {
         splitClearStaleVpCam(vp1);
+    }
+    if (g_optSplitHorizontal && ok0 && ok1) {
+        static int horizLogs = 0;
+        if (horizLogs < 4) {
+            horizLogs++;
+            uint32_t sm = readU32Safe(0xd28330);
+            logf("split horizontal: modes %u/%u screen=%ux%u", mode0, mode1,
+                 sm ? readU32Safe(sm + 0x50) : 0, sm ? readU32Safe(sm + 0x54) : 0);
+        }
     }
     if (ok0 && ok1) {
         splitCopyVpEnv(sc);
@@ -4955,33 +5028,202 @@ static void splitApplyViewports(uint32_t sc, const char* where) {
 
 static void __fastcall hkCamUpdate(void* self, void* edx) {
     (void)edx;
-    if (g_splitScreen && g_activated) {
-        __try { splitApplyViewports((uint32_t)(uintptr_t)self, "camUpd"); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    NativeSpanSave saved = { 0, 0, 0 };
+    bool native = false;
+    if (g_splitScreen) {
+        __try {
+            native = splitNativeFrame();
+            if (native) {
+                // Runs even when g_activated==0 (opening / new-game cutscene). Mode 0 must be set
+                // before orig so 0x4450c0 does not rebuild a leftover split. The span width is
+                // narrowed first so the engine's own aspect (core+0x20) and projection match 16:9.
+                saved = narrowSpanForNative();
+                splitForceNativeModes((uint32_t)(uintptr_t)self);
+                if (g_activated && splitCutsceneActive())
+                    splitApplyViewports((uint32_t)(uintptr_t)self, "camUpd");
+            } else if (g_activated && splitGameplayLive()) {
+                splitApplyViewports((uint32_t)(uintptr_t)self, "camUpd");
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
     orig_camUpdate(self, nullptr);
-    if (g_splitScreen && g_activated && !splitCutsceneActive() && !splitMenuActive()) {
-        __try {
-            // F8 "Split Orientation = Top/Bottom": orig_camUpdate just computed the vertical
-            // left/right regions from viewport modes 4/5; rewrite them as top/bottom halves.
-            if (g_optSplitHorizontal) {
-                uint8_t* sc = (uint8_t*)self;
-                uint8_t* vp0 = sc + 0x30;
-                uint8_t* vp1 = sc + 0x30 + 0x560;
-                int r1 = *(int*)(vp1 + 0x1c), b0 = *(int*)(vp0 + 0x20), y0 = *(int*)(vp0 + 0x18);
-                int W = r1, H = b0 - y0;
-                if (W > 64 && H > 64) {
-                    *(int*)(vp0 + 0x14) = 0;  *(int*)(vp0 + 0x18) = 0;
-                    *(int*)(vp0 + 0x1c) = W;  *(int*)(vp0 + 0x20) = H / 2;
-                    *(int*)(vp1 + 0x14) = 0;  *(int*)(vp1 + 0x18) = H / 2;
-                    *(int*)(vp1 + 0x1c) = W;  *(int*)(vp1 + 0x20) = H;
-                }
-            }
-            splitCopyVpEnv((uint32_t)(uintptr_t)self); splitApplyFov((uint32_t)(uintptr_t)self);
-        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    if (saved.changed) restoreSpanAfterNative(saved);
+    if (g_splitScreen && !native && g_activated && splitGameplayLive()) {
+        __try { splitCopyVpEnv((uint32_t)(uintptr_t)self); splitApplyFov((uint32_t)(uintptr_t)self); }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
 }
 
+// uIdCockpit00::addRadarMark (DX9 0x8d0bd0, thiscall, ret 0x14). Every unit's drawOnRadar
+// (0x673d62) does getPlayer(0) and writes the mark only into that cockpit (p0+0x16c). Live check:
+// P1 mark count 15, P2 count 0, while P2's cockpit+0x30 is already its own character. Mirror the
+// mark onto P2's cockpit so addRadarMark recomputes the offset from P2. Do not redirect getPlayer(0).
+typedef void (__fastcall *fn_addRadarMark)(void* self, void* edx, int a1, int a2, int a3, void* pos, int a5);
+static fn_addRadarMark orig_addRadarMark = nullptr;
+static int g_radarMirrorLogs = 0;
+static void __fastcall hkAddRadarMark(void* self, void* edx, int a1, int a2, int a3, void* pos, int a5) {
+    orig_addRadarMark(self, edx, a1, a2, a3, pos, a5);
+    if (!g_splitScreen || !g_activated || !self) return;
+    __try {
+        uint32_t am = readU32Safe(A(GA.areaMgrGlobal));
+        if (!am) return;
+        uint32_t p0 = readU32Safe(am + 0x30);
+        uint32_t p1 = readU32Safe(am + 0x34);
+        uint32_t ck0 = p0 ? readU32Safe(p0 + 0x16c) : 0;
+        uint32_t ck1 = p1 ? readU32Safe(p1 + 0x16c) : 0;
+        if ((uint32_t)(uintptr_t)self != ck0 || !ck1 || ck1 == ck0) return;
+        if (!ptrReadableRange(ck1, 0x40) || !readU32Safe(ck1 + 0x28) || !readU32Safe(ck1 + 0x30)) return;
+        orig_addRadarMark((void*)(uintptr_t)ck1, edx, a1, a2, a3, pos, a5);
+        if (g_radarMirrorLogs < 8) {
+            g_radarMirrorLogs++;
+            uint32_t buf = readU32Safe(ck1 + 0x711d) & 0xff;
+            uint32_t cnt = 0;
+            if (ptrReadableRange(ck1 + 0x70c0 + buf * 2, 2)) cnt = *(uint16_t*)(uintptr_t)(ck1 + 0x70c0 + buf * 2);
+            logf("radar mirror: mark -> p2 cockpit %08x count=%u (p1 ck %08x)", ck1, cnt, ck0);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+// Top/Bottom split-screen HUD size: each viewport is 1920x540, but uIdCockpit00 layout elements are
+// authored for 1280x720. Element draw 0x8cd150 scales x by viewportW/1280 (1.5 on 1920x540) and y by
+// viewportH/720 (0.75), so in native Top/Bottom every HUD element is stretched 2x horizontally. Elements
+// with flag 0x4000 are aspect-corrected afterwards (y/h * ratio, ratio=2 here), which cancels the y
+// squash (uniform 1.5). 0x8cd150 accepts an optional 4-float transform (tx,ty,sx,sy) from stack arg 6.
+// In Top/Bottom live gameplay we pass:
+//   - normal elements: sx=0.5, sy=1.0 -> 1.5*0.5 = 0.75*1.0 = uniform 0.75 design scale (matches a
+//     540p-tall version of the 1280x720 layout; fixes the horizontal stretch), right-side elements
+//     shifted by tx=1280*(1-sx)=640 so right edge pins to the viewport right.
+//   - 0x4000 (non-0x8000) elements: engine scales both axes by 1.5*s, so sx=sy=0.5 for uniform 0.75;
+//     vertical virtual range is 360 (aspect-doubled), bottom anchor ty=360*(1-0.5)=180.
+//   - 0x8000 elements: x/y are screen-space, not multiplied by viewport scale; keep x,y and shrink
+//     size to 0.75 by sx=0.5, sy=1.0 with tx=x*(1-sx), ty=0.
+//   - radar cluster: extra shrink s=0.55 anchored to the top-right corner (tx=1280*(1-s), ty=0) on every
+//     radar element (panels + mark slots) so blips stay aligned with the circle.
+// Left/Right and native frames are untouched.
+struct HudXform150 { float tx, ty, sx, sy; };
+typedef void (__stdcall *fn_elemDraw150)(void* a1, void* a2, void* a3, void* elem, uint32_t lang, void* xform, float alpha);
+static fn_elemDraw150 orig_elemDraw150 = nullptr;
+static int g_tbHudScaleLogs = 0;
+static int g_tbRadarScaleLogs = 0;
+// Per-frame cache for the Top/Bottom HUD hook. The hook is called ~730 times per frame (every HUD
+// element/glyph of both cockpits); probing core/player/cockpit pointers with VirtualQuery on each call
+// cost ~87 ms/frame (11 fps). Refresh once per game frame (or every 250 ms) instead; the per-call path
+// only does direct reads inside SEH and compares e against the cached radar panel/mark pointers.
+struct TbHudCache {
+    uint32_t frame;
+    DWORD lastMs;
+    bool enabled;
+    uint32_t panelA[2];   // cockpit+0x7378 (radar frame element)
+    uint32_t panelB[2];   // cockpit+0x737c (radar centre element)
+    uint32_t markBase[2]; // cockpit+0x68 (first radar mark slot element, stride 0x90, 200 slots)
+};
+static TbHudCache g_tbCache = {};
+static void refreshTbHudCache() {
+    g_tbCache.frame = g_frame;
+    g_tbCache.lastMs = GetTickCount();
+    g_tbCache.enabled = false;
+    for (int i = 0; i < 2; i++) { g_tbCache.panelA[i] = 0; g_tbCache.panelB[i] = 0; g_tbCache.markBase[i] = 0; }
+    if (!g_splitScreen || !g_activated || !g_optSplitHorizontal) return;
+    __try {
+        if (!splitGameplayLive() || splitCutsceneActive() || splitMenuActive()) return;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return; }
+    g_tbCache.enabled = true;
+    uint32_t am = readU32Safe(A(GA.areaMgrGlobal));
+    if (am < 0x10000u) return;
+    for (int s = 0; s < 2; s++) {
+        uint32_t p = readU32Safe(am + (s ? 0x34u : 0x30u));
+        uint32_t ck = p ? readU32Safe(p + 0x16c) : 0;
+        if (ck < 0x10000u) continue;
+        g_tbCache.panelA[s] = readU32Safe(ck + 0x7378);
+        g_tbCache.panelB[s] = readU32Safe(ck + 0x737c);
+        g_tbCache.markBase[s] = ck + 0x68u;
+    }
+}
+static inline bool tbElemIsRadar(uint32_t e, uint32_t fl, int x, int y, int w, int h) {
+    if ((fl & 0x4000u) && w == 256 && h == 256 && x > 900 && y < 200) return true;
+    for (int s = 0; s < 2; s++) {
+        if (e == g_tbCache.panelA[s] || e == g_tbCache.panelB[s]) return true;
+        uint32_t base = g_tbCache.markBase[s];
+        if (base && e >= base && e < base + 200u * 0x90u && ((e - base) % 0x90u) == 0) return true;
+    }
+    return false;
+}
+static void __stdcall hkElemDraw150(void* a1, void* a2, void* a3, void* elem, uint32_t lang, void* xform, float alpha) {
+    if (!xform && lang == 0 && elem && g_splitScreen && g_activated && g_optSplitHorizontal) {
+        DWORD now = GetTickCount();
+        if (g_tbCache.frame != g_frame || (DWORD)(now - g_tbCache.lastMs) > 250u) refreshTbHudCache();
+        if (g_tbCache.enabled) {
+            __try {
+                uint32_t e = (uint32_t)(uintptr_t)elem;
+                int x = *(int*)(uintptr_t)(e + 0x28), y = *(int*)(uintptr_t)(e + 0x2c);
+                int w = *(int*)(uintptr_t)(e + 0x38), h = *(int*)(uintptr_t)(e + 0x3c);
+                uint32_t fl = *(uint32_t*)(uintptr_t)(e + 0x10);
+                if (w > 0 && h > 0 && w < 2048 && h < 2048) {
+                    // 0x8cd150 maps virtual 1280x720 to the viewport: x by width/1280 (1.5), y by
+                    // height/720 (0.75). Elements with 0x4000 are aspect-corrected afterwards
+                    // (y,h * 2 on 1920x540) unless 0xa000 is also set. 0x8000 keeps x,y in screen space.
+                    float sx = 0.5f, sy = 1.0f, tx = 0.0f, ty = 0.0f;
+                    bool right = x > 640;
+                    bool radar = tbElemIsRadar(e, fl, x, y, w, h);
+                    if (radar) {
+                        // Extra radar shrink, all cluster elements sharing the top-right corner anchor
+                        // (never the per-element bottom heuristic: lower-half blips would shift).
+                        const float s = 0.55f;
+                        sx = sy = s;
+                        tx = 1280.0f * (1.0f - s);
+                        ty = 0.0f;
+                        if (g_tbRadarScaleLogs < 4) {
+                            g_tbRadarScaleLogs++;
+                            logf("hud tb radar: elem=%08x x=%d y=%d w=%d h=%d fl=%08x t=(%.0f,%.0f) s=%.2f",
+                                 e, x, y, w, h, fl, (double)tx, (double)ty, (double)s);
+                        }
+                    } else if (fl & 0x8000u) {
+                        // Screen-space positioned overlay: keep x,y and shrink size uniformly to 75%.
+                        sx = 0.5f; sy = 1.0f;
+                        tx = (float)x * (1.0f - sx);
+                        ty = (float)y * (1.0f - sy);
+                        if (g_tbHudScaleLogs < 6) {
+                            g_tbHudScaleLogs++;
+                            logf("hud tb scale: elem=%08x x=%d y=%d w=%d h=%d fl=%08x clip t=(%.0f,%.0f) sx=%.2f sy=%.2f",
+                                 e, x, y, w, h, fl, (double)tx, (double)ty, (double)sx, (double)sy);
+                        }
+                    } else if ((fl & 0x4000u) && !(fl & 0xa000u)) {
+                        // Aspect-corrected: both axes end up scaled by 1.5*s.
+                        sx = 0.5f; sy = 0.5f;
+                        tx = right ? 1280.0f * (1.0f - sx) : 0.0f;
+                        bool bottom = y > 180;
+                        ty = bottom ? 360.0f * (1.0f - sy) : 0.0f;
+                        if (g_tbHudScaleLogs < 6) {
+                            g_tbHudScaleLogs++;
+                            logf("hud tb scale: elem=%08x x=%d y=%d w=%d h=%d fl=%08x aspect anchor=%s/%s t=(%.0f,%.0f) sx=%.2f sy=%.2f",
+                                 e, x, y, w, h, fl, right ? "R" : "L", bottom ? "B" : "T", (double)tx, (double)ty, (double)sx, (double)sy);
+                        }
+                    } else {
+                        // Normal element: final scale x=1.5*sx=0.75, y=0.75*sy=0.75 -> uniform design scale.
+                        sx = 0.5f; sy = 1.0f;
+                        tx = right ? 1280.0f * (1.0f - sx) : 0.0f;
+                        ty = 0.0f;
+                        if (g_tbHudScaleLogs < 6) {
+                            g_tbHudScaleLogs++;
+                            logf("hud tb scale: elem=%08x x=%d y=%d w=%d h=%d fl=%08x anchor=%s t=(%.0f,%.0f) sx=%.2f sy=%.2f",
+                                 e, x, y, w, h, fl, right ? "R" : "L", (double)tx, (double)ty, (double)sx, (double)sy);
+                        }
+                    }
+                    static HudXform150 xf;
+                    xf.tx = tx;
+                    xf.ty = ty;
+                    xf.sx = sx;
+                    xf.sy = sy;
+                    xform = &xf;
+                }
+            } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        }
+    }
+    orig_elemDraw150(a1, a2, a3, elem, lang, xform, alpha);
+}
+
 static DWORD g_pullP2At = 0; // after a cutscene ends, when to pull P2 next to P1 (0 = none)
+static DWORD g_stagePullAt = 0; // after a stage reset / Mission Select load / P2 (re)adopt: pull P2 next to P1 once
 static float g_lastP1Teng = -1.0f; // last P1 T-ENG sample, used to mirror drain/pickups onto P2
 static int g_hdrApplied = -1;
 // Apply engine HDR level live: sRender->setHDR (0x4320d0) takes 0=Low, 1=Medium, 3=High and requires the
@@ -5149,7 +5391,7 @@ static void resetStageCoopState() {
     g_activated = 0; g_ctrl1 = 0; g_char1 = 0; g_char0 = 0; g_ctrl0 = 0; g_cam0 = 0; g_cam1 = 0;
     g_splitP2Creating = false; g_splitCamCfgDone = 0;
     g_hudRepairPending = 1;
-    g_pullP2At = 0; g_cutSeen = 0;
+    g_pullP2At = 0; g_stagePullAt = 0; g_cutSeen = 0;
     // Keep P2's captured loadout; it will be re-applied to the recreated char1.
     g_p2LoadoutForChar = 0; g_p2LoadoutSettle = 0;
     g_localDown = 0; g_remoteDown = 0; g_spectating = 0; g_bothDownTimer = 0;
@@ -5306,6 +5548,9 @@ static void tick() {
                     } __except (EXCEPTION_EXECUTE_HANDLER) {}
                     repairSplitHud(p0, p1, "adopt");
                 }
+                // Adopted P2 may still carry the old mission position (Mission Select / stage change):
+                // schedule a one-time pull next to P1 once things settle.
+                if (g_optPullP2AfterCut) g_stagePullAt = nowMs + 700;
                 g_activated = 1; return;
             }
             if (g_settleLogs < 40) { g_settleLogs++; logf("P2 slot incomplete (flags1=%04x ctrl1=%08x ch1=%08x) - holding", f1, ctrl1, ch1); }
@@ -5355,6 +5600,9 @@ static void tick() {
                 *(uint8_t*)(uintptr_t)(p1 + 0xb8) = (uint8_t)splitVpForSlot(1);
             } __except (EXCEPTION_EXECUTE_HANDLER) {}
         }
+        // Newly created P2 copied P1's transform at creation time, but P1 may be repositioned by the
+        // mission start script just after; pull P2 next to P1 once things settle.
+        if (g_optPullP2AfterCut) g_stagePullAt = nowMs + 700;
         g_activated = 1;
     } else {
         // Stage/area transitions make the game recreate P2's controller+camera in the p1 slot while
@@ -5458,6 +5706,26 @@ static void tick() {
                 logf("cutscene end: P2 pulled next to P1 (ch1=%08x -> ch0=%08x)", ch1, ch0);
             } else if ((int32_t)(nowMs - g_pullP2At) > 4000) {
                 g_pullP2At = 0;
+            }
+        }
+        // After a stage reset / Mission Select stage change / P2 (re)adopt: P2 can be left at the old
+        // mission position (or miss later scripted repositioning of P1). Pull P2 next to P1 once.
+        if (g_stagePullAt) {
+            if (!g_optPullP2AfterCut || !g_splitScreen) {
+                g_stagePullAt = 0;
+            } else if ((int32_t)(nowMs - g_stagePullAt) >= 0) {
+                if (splitPullBlocked(ch0, ch1) || !charPtrOk(ch0) || !charPtrOk(ch1)) {
+                    if ((int32_t)(nowMs - g_stagePullAt) > 15000) {
+                        logf("stage pull: timed out (blocked/invalid) ch0=%08x ch1=%08x", ch0, ch1);
+                        g_stagePullAt = 0;
+                    }
+                } else {
+                    teleportNextTo(ch1, ch0, 200.0f);
+                    restorePlayerChar(ch1);
+                    resetVoidGuards();
+                    g_stagePullAt = 0;
+                    logf("stage reset: P2 pulled next to P1 (ch1=%08x -> ch0=%08x)", ch1, ch0);
+                }
             }
         }
         if (*(uint32_t*)(p1 + 0xc4) != 1) *(uint32_t*)(p1 + 0xc4) = 1;
@@ -6851,6 +7119,12 @@ static DWORD WINAPI initThread(LPVOID) {
         if (MH_CreateHook((LPVOID)A(0x947dd0), (LPVOID)&hkHudDraw, (LPVOID*)&orig_hudDraw) == MH_OK &&
             MH_EnableHook((LPVOID)A(0x947dd0)) == MH_OK) logf("hook installed: hudDraw 0x947dd0 (split HUD isolation)");
         else logf("hudDraw hook failed (non-fatal)");
+        if (MH_CreateHook((LPVOID)A(0x8d0bd0), (LPVOID)&hkAddRadarMark, (LPVOID*)&orig_addRadarMark) == MH_OK &&
+            MH_EnableHook((LPVOID)A(0x8d0bd0)) == MH_OK) logf("hook installed: addRadarMark 0x8d0bd0 (P2 radar contacts)");
+        else logf("addRadarMark hook failed (non-fatal)");
+        if (MH_CreateHook((LPVOID)A(0x8cd150), (LPVOID)&hkElemDraw150, (LPVOID*)&orig_elemDraw150) == MH_OK &&
+            MH_EnableHook((LPVOID)A(0x8cd150)) == MH_OK) logf("hook installed: elemDraw 0x8cd150 (top/bottom HUD scale)");
+        else logf("elemDraw150 hook failed (non-fatal)");
         if (MH_CreateHook((LPVOID)A(0x958570), (LPVOID)&hkCmdUpdate, (LPVOID*)&orig_cmdUpdate) == MH_OK &&
             MH_EnableHook((LPVOID)A(0x958570)) == MH_OK) logf("hook installed: cmdUpdate 0x958570 (P2 command objects read P2 pad)");
         else logf("cmdUpdate 0x958570 hook failed (non-fatal)");
