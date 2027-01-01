@@ -108,22 +108,22 @@ static volatile int g_optHdrMode = 0;             // engine HDR mode: 0 = Low, 1
 static volatile int g_menuOpen = 0;
 static volatile int g_menuSel = 0;
 static volatile int g_menuDirty = 0;
-#define OPT_COUNT 22
+#define OPT_COUNT 23
 static const wchar_t* kMenuNames[OPT_COUNT] = {
     L"Player Speed (x)", L"VS Speed (x)", L"Anchor Length",
     L"FOV (deg)", L"HUD Hide (sec)", L"Air Pull Speed", L"Shot Power (x)", L"Screen Layout",
     L"Swap Screens", L"Infinite Ammo", L"Infinite T-ENG", L"P2 Invulnerable", L"Friendly Fire",
     L"P1 Infinite HP", L"P1 Unaffected", L"Pull P2 After Cutscene",
     L"Brightness (%)", L"Gamma (darken)", L"Highlight Limit (%)", L"White Balance (K)",
-    L"LB Pull Partner (P1/P2)", L"HDR"
+    L"LB Pull Partner (P1/P2)", L"HDR (game)", L"Windows HDR"
 };
 // F8 menu pages: page 0 = main gameplay/co-op options, page 1 = LIGHTING / DISPLAY options in their
 // own panel. Switch pages with Tab or F9 while the menu is open.
 static volatile int g_menuPage = 0;
 #define MENU_MAIN_COUNT 17
-#define MENU_DISPLAY_COUNT 5
+#define MENU_DISPLAY_COUNT 6
 static const int kMainPageMap[MENU_MAIN_COUNT] = { 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,20 };
-static const int kDisplayPageMap[MENU_DISPLAY_COUNT] = { 16,17,18,19,21 };
+static const int kDisplayPageMap[MENU_DISPLAY_COUNT] = { 16,17,18,19,21,22 };
 static inline int menuPageCount() { return g_menuPage ? MENU_DISPLAY_COUNT : MENU_MAIN_COUNT; }
 static inline int menuOptIndex(int sel) {
     if (g_menuPage) return kDisplayPageMap[sel % MENU_DISPLAY_COUNT];
@@ -471,6 +471,95 @@ static void maybeReapplyGamma(const char* why) {
     if ((float)g_optBrightness != 100.0f || (float)g_optGamma != 1.0f || (float)g_optHighlight != 100.0f || (float)g_optWhiteBalance != 6500.0f)
         pushGammaRamp((float)g_optBrightness, (float)g_optGamma, (float)g_optHighlight, (float)g_optWhiteBalance, why);
 }
+// ---- Windows HDR (Advanced Color) detection + toggle (F8 -> LIGHTING/DISPLAY -> Windows HDR) ----
+// Toggling Windows HDR switches the desktop composition/color pipeline and resets the GDI gamma LUT,
+// which is what made the game's lighting look broken until HDR was toggled again. Expose the Windows
+// HDR switch directly in the F8 display page and re-apply our gamma ramp when HDR turns off.
+static volatile int g_winHdrState = -1; // -1 = unsupported/unknown, 0 = off, 1 = on
+static int g_winHdrLogs = 0;
+static int winHdrQuery() {
+    UINT32 np = 0, nm = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &np, &nm) != ERROR_SUCCESS) return -1;
+    if (np == 0 || np > 32) return -1;
+    DISPLAYCONFIG_PATH_INFO paths[32];
+    DISPLAYCONFIG_MODE_INFO modes[32];
+    if (nm > 32) nm = 32;
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, paths, &nm, modes, nullptr) != ERROR_SUCCESS) return -1;
+    int supported = 0, enabled = 0;
+    for (UINT32 i = 0; i < np; i++) {
+        DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO info;
+        memset(&info, 0, sizeof(info));
+        info.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+        info.header.size = sizeof(info);
+        info.header.adapterId = paths[i].targetInfo.adapterId;
+        info.header.id = paths[i].targetInfo.id;
+        if (DisplayConfigGetDeviceInfo(&info.header) == ERROR_SUCCESS && info.advancedColorSupported) {
+            supported++;
+            if (info.advancedColorEnabled) enabled++;
+        }
+    }
+    return supported > 0 ? (enabled > 0 ? 1 : 0) : -1;
+}
+static void winHdrSetAll(int enable) {
+    UINT32 np = 0, nm = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &np, &nm) != ERROR_SUCCESS) return;
+    if (np == 0 || np > 32) return;
+    DISPLAYCONFIG_PATH_INFO paths[32];
+    DISPLAYCONFIG_MODE_INFO modes[32];
+    if (nm > 32) nm = 32;
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, paths, &nm, modes, nullptr) != ERROR_SUCCESS) return;
+    for (UINT32 i = 0; i < np; i++) {
+        DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO info;
+        memset(&info, 0, sizeof(info));
+        info.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+        info.header.size = sizeof(info);
+        info.header.adapterId = paths[i].targetInfo.adapterId;
+        info.header.id = paths[i].targetInfo.id;
+        if (DisplayConfigGetDeviceInfo(&info.header) != ERROR_SUCCESS || !info.advancedColorSupported) continue;
+        if ((int)info.advancedColorEnabled == enable) continue;
+        DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE st;
+        memset(&st, 0, sizeof(st));
+        st.header.type = DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE;
+        st.header.size = sizeof(st);
+        st.header.adapterId = paths[i].targetInfo.adapterId;
+        st.header.id = paths[i].targetInfo.id;
+        st.enableAdvancedColor = enable ? 1 : 0;
+        LONG r = DisplayConfigSetDeviceInfo(&st.header);
+        if (g_winHdrLogs < 40) {
+            g_winHdrLogs++;
+            logf("winhdr: target adapter=%x id=%u enable=%d -> %ld", (unsigned)paths[i].targetInfo.adapterId.LowPart,
+                 (unsigned)paths[i].targetInfo.id, enable, (long)r);
+        }
+    }
+}
+static void winHdrToggle() {
+    int cur = winHdrQuery();
+    if (cur < 0) {
+        logf("winhdr: no HDR-capable active display found");
+        return;
+    }
+    int want = cur ? 0 : 1;
+    logf("winhdr: toggle %d -> %d", cur, want);
+    winHdrSetAll(want);
+    g_winHdrState = want;
+    Sleep(350); // let DWM/display pipeline settle before touching the gamma LUT
+    if (want) resetScreenGamma(); else maybeReapplyGamma("win hdr off");
+}
+// Called from wndThread every ~500 ms: if Windows HDR changed (e.g. toggled from Windows settings or
+// our F8 toggle), re-apply our display LUT or restore identity so the game lighting doesn't stay off.
+static void winHdrPoll() {
+    int st = winHdrQuery();
+    if (g_winHdrState == -2) { g_winHdrState = st; return; } // first sample
+    if (st == g_winHdrState) return;
+    int old = g_winHdrState;
+    g_winHdrState = st;
+    if (g_winHdrLogs < 40) {
+        g_winHdrLogs++;
+        logf("winhdr: state changed %d -> %d", old, st);
+    }
+    if (st == 1) resetScreenGamma();
+    else if (st == 0) maybeReapplyGamma("win hdr off");
+}
 static void clampOpt(int i, int dir) {
     float d = (float)dir;
     switch (i) {
@@ -496,8 +585,9 @@ static void clampOpt(int i, int dir) {
         case 19: { float v = g_optWhiteBalance + d * 250.0f; if (v < 3500.0f) v = 3500.0f; if (v > 9500.0f) v = 9500.0f; g_optWhiteBalance = v; break; }
         case 20: g_optLbPullP2 = g_optLbPullP2 ? 0 : 1; break;
         case 21: g_optHdrMode = (g_optHdrMode + 1) % 3; break;
+        case 22: winHdrToggle(); break;
     }
-    if (i >= 16) applyScreenGamma();
+    if (i >= 16 && i != 22) applyScreenGamma();
     g_menuDirty = 1;
     saveOptionsIni();
 }
@@ -525,6 +615,7 @@ static void optValueText(int i, wchar_t* out, int n) {
         case 19: swprintf_s(out, n, L"%.0f K", (double)g_optWhiteBalance); break;
         case 20: swprintf_s(out, n, g_optLbPullP2 ? L"on" : L"off"); break;
         case 21: swprintf_s(out, n, g_optHdrMode == 2 ? L"High" : (g_optHdrMode == 1 ? L"Medium" : L"Low")); break;
+        case 22: swprintf_s(out, n, g_winHdrState == 1 ? L"On" : (g_winHdrState == 0 ? L"Off" : L"n/a")); break;
         default: out[0] = 0;
     }
 }
@@ -587,7 +678,7 @@ static DWORD WINAPI menuThread(LPVOID) {
     while (true) {
         auto downKey = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
         bool f8 = downKey(VK_F8);
-        if (f8 && !prevF8) { g_menuOpen = g_menuOpen ? 0 : 1; g_menuDirty = 1; }
+        if (f8 && !prevF8) { g_menuOpen = g_menuOpen ? 0 : 1; g_menuDirty = 1; if (g_menuOpen) g_winHdrState = winHdrQuery(); }
         prevF8 = f8;
         if (g_menuOpen) {
             bool tab = downKey(VK_TAB), f9 = downKey(VK_F9);
@@ -6506,7 +6597,11 @@ static DWORD WINAPI wndThread(LPVOID) {
     if (!g_origWndProc || !hwnd) return 0;
     int lastDir = -1;
     int dirLogs = 0;
+    g_winHdrState = -2; // first poll initializes silently
+    DWORD lastHdrPoll = 0;
     while (IsWindow(hwnd)) {
+        DWORD hdrNow = GetTickCount();
+        if (hdrNow - lastHdrPoll >= 500) { lastHdrPoll = hdrNow; winHdrPoll(); }
         applyRenderModeSize();
         int vw = 0, vh = 0;
         bool spanDesktop = splitSpanActive(&vw, &vh);
