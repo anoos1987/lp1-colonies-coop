@@ -5106,9 +5106,11 @@ static fn_elemDraw150 orig_elemDraw150 = nullptr;
 static int g_tbHudScaleLogs = 0;
 static int g_tbRadarScaleLogs = 0;
 // Per-frame cache for the Top/Bottom HUD hook. The hook is called ~730 times per frame (every HUD
-// element/glyph of both cockpits); probing core/player/cockpit pointers with VirtualQuery on each call
-// cost ~87 ms/frame (11 fps). Refresh once per game frame (or every 250 ms) instead; the per-call path
-// only does direct reads inside SEH and compares e against the cached radar panel/mark pointers.
+// element/glyph of both cockpits) from multiple MT Framework worker threads; probing core/player/
+// cockpit pointers with VirtualQuery on each call cost ~87 ms/frame (11 fps). Refresh once per game
+// frame (or every 250 ms) under a tiny spin lock; the first thread builds a complete snapshot, others
+// reuse it. The old unsynchronized cache cleared `enabled` before probing, so concurrent draw threads
+// saw enabled=false and skipped the transform -> P1's HUD flickered between scaled and native size.
 struct TbHudCache {
     uint32_t frame;
     DWORD lastMs;
@@ -5118,41 +5120,61 @@ struct TbHudCache {
     uint32_t markBase[2]; // cockpit+0x68 (first radar mark slot element, stride 0x90, 200 slots)
 };
 static TbHudCache g_tbCache = {};
-static void refreshTbHudCache() {
-    g_tbCache.frame = g_frame;
-    g_tbCache.lastMs = GetTickCount();
-    g_tbCache.enabled = false;
-    for (int i = 0; i < 2; i++) { g_tbCache.panelA[i] = 0; g_tbCache.panelB[i] = 0; g_tbCache.markBase[i] = 0; }
-    if (!g_splitScreen || !g_activated || !g_optSplitHorizontal) return;
-    __try {
-        if (!splitGameplayLive() || splitCutsceneActive() || splitMenuActive()) return;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return; }
-    g_tbCache.enabled = true;
-    uint32_t am = readU32Safe(A(GA.areaMgrGlobal));
-    if (am < 0x10000u) return;
-    for (int s = 0; s < 2; s++) {
-        uint32_t p = readU32Safe(am + (s ? 0x34u : 0x30u));
-        uint32_t ck = p ? readU32Safe(p + 0x16c) : 0;
-        if (ck < 0x10000u) continue;
-        g_tbCache.panelA[s] = readU32Safe(ck + 0x7378);
-        g_tbCache.panelB[s] = readU32Safe(ck + 0x737c);
-        g_tbCache.markBase[s] = ck + 0x68u;
-    }
+static volatile LONG g_tbCacheSpin = 0;
+static inline void tbCacheLock() {
+    while (InterlockedCompareExchange(&g_tbCacheSpin, 1, 0) != 0) YieldProcessor();
 }
-static inline bool tbElemIsRadar(uint32_t e, uint32_t fl, int x, int y, int w, int h) {
+static inline void tbCacheUnlock() { InterlockedExchange(&g_tbCacheSpin, 0); }
+static void refreshTbHudCache() {
+    tbCacheLock();
+    uint32_t gf = (uint32_t)g_frame;
+    DWORD now = GetTickCount();
+    if (g_tbCache.frame == gf && (DWORD)(now - g_tbCache.lastMs) <= 250u) { tbCacheUnlock(); return; }
+    bool en = false;
+    uint32_t pa[2] = {0, 0}, pb[2] = {0, 0}, mb[2] = {0, 0};
+    if (g_splitScreen && g_activated && g_optSplitHorizontal) {
+        __try {
+            if (splitGameplayLive() && !splitCutsceneActive() && !splitMenuActive()) en = true;
+        } __except (EXCEPTION_EXECUTE_HANDLER) { en = false; }
+        if (en) {
+            uint32_t am = readU32Safe(A(GA.areaMgrGlobal));
+            if (am >= 0x10000u) {
+                for (int s = 0; s < 2; s++) {
+                    uint32_t p = readU32Safe(am + (s ? 0x34u : 0x30u));
+                    uint32_t ck = p ? readU32Safe(p + 0x16c) : 0;
+                    if (ck < 0x10000u) continue;
+                    pa[s] = readU32Safe(ck + 0x7378);
+                    pb[s] = readU32Safe(ck + 0x737c);
+                    mb[s] = ck + 0x68u;
+                }
+            }
+        }
+    }
+    for (int i = 0; i < 2; i++) { g_tbCache.panelA[i] = pa[i]; g_tbCache.panelB[i] = pb[i]; g_tbCache.markBase[i] = mb[i]; }
+    g_tbCache.enabled = en;
+    g_tbCache.lastMs = GetTickCount();
+    g_tbCache.frame = gf;
+    tbCacheUnlock();
+}
+static inline bool tbElemIsRadar(const TbHudCache& c, uint32_t e, uint32_t fl, int x, int y, int w, int h) {
     if ((fl & 0x4000u) && w == 256 && h == 256 && x > 900 && y < 200) return true;
     for (int s = 0; s < 2; s++) {
-        if (e == g_tbCache.panelA[s] || e == g_tbCache.panelB[s]) return true;
-        uint32_t base = g_tbCache.markBase[s];
+        if (e == c.panelA[s] || e == c.panelB[s]) return true;
+        uint32_t base = c.markBase[s];
         if (base && e >= base && e < base + 200u * 0x90u && ((e - base) % 0x90u) == 0) return true;
     }
     return false;
 }
 static void __stdcall hkElemDraw150(void* a1, void* a2, void* a3, void* elem, uint32_t lang, void* xform, float alpha) {
+    HudXform150 xf;
     if (!xform && lang == 0 && elem && g_splitScreen && g_activated && g_optSplitHorizontal) {
         DWORD now = GetTickCount();
-        if (g_tbCache.frame != g_frame || (DWORD)(now - g_tbCache.lastMs) > 250u) refreshTbHudCache();
-        if (g_tbCache.enabled) {
+        if (g_tbCache.frame != (uint32_t)g_frame || (DWORD)(now - g_tbCache.lastMs) > 250u) refreshTbHudCache();
+        TbHudCache snap;
+        tbCacheLock();
+        snap = g_tbCache;
+        tbCacheUnlock();
+        if (snap.enabled) {
             __try {
                 uint32_t e = (uint32_t)(uintptr_t)elem;
                 int x = *(int*)(uintptr_t)(e + 0x28), y = *(int*)(uintptr_t)(e + 0x2c);
@@ -5164,7 +5186,7 @@ static void __stdcall hkElemDraw150(void* a1, void* a2, void* a3, void* elem, ui
                     // (y,h * 2 on 1920x540) unless 0xa000 is also set. 0x8000 keeps x,y in screen space.
                     float sx = 0.5f, sy = 1.0f, tx = 0.0f, ty = 0.0f;
                     bool right = x > 640;
-                    bool radar = tbElemIsRadar(e, fl, x, y, w, h);
+                    bool radar = tbElemIsRadar(snap, e, fl, x, y, w, h);
                     if (radar) {
                         // Extra radar shrink, all cluster elements sharing the top-right corner anchor
                         // (never the per-element bottom heuristic: lower-half blips would shift).
@@ -5209,7 +5231,7 @@ static void __stdcall hkElemDraw150(void* a1, void* a2, void* a3, void* elem, ui
                                  e, x, y, w, h, fl, right ? "R" : "L", (double)tx, (double)ty, (double)sx, (double)sy);
                         }
                     }
-                    static HudXform150 xf;
+                    // Per-call stack xform: MT Framework draw calls can run concurrently on worker threads.
                     xf.tx = tx;
                     xf.ty = ty;
                     xf.sx = sx;
