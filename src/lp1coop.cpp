@@ -3796,6 +3796,22 @@ static void __fastcall hkReadPadImpl(void* self, void* edx) {
                     if (u != b) { __try { *(uint32_t*)(uintptr_t)(q1 + kMaskOff[i]) = u; } __except (EXCEPTION_EXECUTE_HANDLER) {} }
                 }
             }
+            // The hint/help screen (uIdHint) reads padGlobal entry1 button fields directly:
+            // 0x8e3384 `test [padGlobal+0x628], 0x4000` (0x628 = entry1(0x620)+0x08, A bit 0x4000).
+            // Entry0 is filled from physical pad 0 by splitFillPadEntry, entry1 from pad 1 by
+            // splitFillEntry1. Union both entries' raw button dwords (+0x00..+0x14) and derived masks
+            // (+0x2c..+0x40) so either controller's buttons appear in both slots.
+            if (pg) {
+                static const uint32_t kEntryBtnOff[12] = { 0x00, 0x04, 0x08, 0x0c, 0x10, 0x14, 0x2c, 0x30, 0x34, 0x38, 0x3c, 0x40 };
+                for (int i = 0; i < 12; i++) {
+                    uint32_t off = kEntryBtnOff[i];
+                    uint32_t a = readU32Safe(pg + 0x5d8 + off);
+                    uint32_t b = readU32Safe(pg + 0x620 + off);
+                    uint32_t u = a | b;
+                    if (u != a) { __try { *(uint32_t*)(uintptr_t)(pg + 0x5d8 + off) = u; } __except (EXCEPTION_EXECUTE_HANDLER) {} }
+                    if (u != b) { __try { *(uint32_t*)(uintptr_t)(pg + 0x620 + off) = u; } __except (EXCEPTION_EXECUTE_HANDLER) {} }
+                }
+            }
         }
         // View/Select button = bit 0x80000000 in masks 0/1/3/4 (verified with live pad trace:
         // XInput Back 0x20 -> masks m0=m1=m3=m4=0x80000000). In split mode repurpose it: consume
