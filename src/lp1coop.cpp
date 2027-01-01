@@ -4619,6 +4619,14 @@ static void applyCharTuning(uint32_t ch) {
         if (ptrReadableRange(ch + 0xb85, 2) && *(uint8_t*)(uintptr_t)(ch + 0xb85) == 2) {
             float* sp = (float*)(uintptr_t)(ch + 0xc08);
             if (*sp > 0.05f && *sp < 100.0f) *sp = g_optVSSpeed;
+            // New VS class (uVs53, vtable 0xb4cf58 / size 0x1e50): internal Cannon ammo is u16 at
+            // ch+0x1cb8 (max 30 = 0x1e, reset in 0x75a9b3/0x75cb0f/0x75ccf8, decremented on fire at
+            // 0x75b594); ch+0x1cba == 10 identifies this cannon state. Older VS types keep their
+            // weapons in normal weapon slots and are already covered by the weapon loop below.
+            if (g_optInfiniteAmmo && ptrReadableRange(ch + 0x1cb8, 4)) {
+                uint16_t* ca = (uint16_t*)(uintptr_t)(ch + 0x1cb8);
+                if (*(uint16_t*)(uintptr_t)(ch + 0x1cba) == 10 && *ca < 30) *ca = 30;
+            }
         }
         // Keep the global anchor range constant in sync with the options menu.
         {
