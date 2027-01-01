@@ -3191,6 +3191,17 @@ static void processLiveCommands() {
             } else logf("cmd: pickup requires DX9 + active char0");
         } else if (strcmp(line, "revive") == 0) {
             if (g_activated) doRespawn(true);
+        } else if (strcmp(line, "testp2") == 0) {
+            // Diagnostic self-test for P2 loadout persistence: clear P2's normal weapon slots 0..5
+            // and let the restore path recreate them from the snapshot on the next tick (same path
+            // used when a checkpoint/area transition recreates char1).
+            if (g_activated && g_char1 && g_p2LoadoutHas && orig_attachWeapon) {
+                __try {
+                    for (int s = 0; s < 6; s++) *(uint32_t*)(uintptr_t)(g_char1 + 0xdb0 + s * 4) = 0;
+                    g_p2LoadoutForChar = 0;
+                    logf("cmd: testp2 -> cleared P2 slots 0..5, restore queued");
+                } __except (EXCEPTION_EXECUTE_HANDLER) { logf("cmd: testp2 exception"); }
+            } else logf("cmd: testp2 needs active P2 + snapshot");
         } else if (strcmp(line, "recall2") == 0) {
             if (g_activated && g_char0 && g_char1) {
                 if (isHostRole()) {
@@ -3222,7 +3233,7 @@ static void processLiveCommands() {
         } else if (strcmp(line, "reloadhot") == 0) {
             g_hotReloadReq = 1;
         } else if (strcmp(line, "help") == 0) {
-            logf("cmd help: status | flags | weapons | pickup <hexId> [dx dy dz] | toast <text> | revive | recall2 | tp2to1 | tp1to2 | set enemySync|stateSync|cutSync|p2invuln|leash|voidprot <n> | reloadhot | help");
+            logf("cmd help: status | flags | weapons | pickup <hexId> [dx dy dz] | toast <text> | revive | testp2 | recall2 | tp2to1 | tp1to2 | set enemySync|stateSync|cutSync|p2invuln|leash|voidprot <n> | reloadhot | help");
         } else {
             logf("cmd: unknown '%s'", line);
         }
