@@ -838,6 +838,7 @@ static uint32_t readU32Safe(uint32_t va) {
 // Block the optional LB pull while the engine is in a transition/death state. Pulling a player who
 // just fell/died interrupts the engine's checkpoint/character rebuild (STAGE RESET storms) and can
 // leave the HUD detached. Wait until both players are alive and the stage is settled.
+static void testP2LoadoutRestore(); // defined after P2 loadout snapshot/restore helpers
 static bool splitPullBlocked(uint32_t ch0, uint32_t ch1) {
     if (!g_splitScreen) return false;
     if ((int32_t)(GetTickCount() - g_settleUntil) < 0) return true;
@@ -3192,16 +3193,7 @@ static void processLiveCommands() {
         } else if (strcmp(line, "revive") == 0) {
             if (g_activated) doRespawn(true);
         } else if (strcmp(line, "testp2") == 0) {
-            // Diagnostic self-test for P2 loadout persistence: clear P2's normal weapon slots 0..5
-            // and let the restore path recreate them from the snapshot on the next tick (same path
-            // used when a checkpoint/area transition recreates char1).
-            if (g_activated && g_char1 && g_p2LoadoutHas && orig_attachWeapon) {
-                __try {
-                    for (int s = 0; s < 6; s++) *(uint32_t*)(uintptr_t)(g_char1 + 0xdb0 + s * 4) = 0;
-                    g_p2LoadoutForChar = 0;
-                    logf("cmd: testp2 -> cleared P2 slots 0..5, restore queued");
-                } __except (EXCEPTION_EXECUTE_HANDLER) { logf("cmd: testp2 exception"); }
-            } else logf("cmd: testp2 needs active P2 + snapshot");
+            testP2LoadoutRestore();
         } else if (strcmp(line, "recall2") == 0) {
             if (g_activated && g_char0 && g_char1) {
                 if (isHostRole()) {
@@ -5046,6 +5038,20 @@ static void restoreP2Loadout(uint32_t ch) {
     g_p2LoadoutForChar = ch;
     g_p2LoadoutSettle = 60;
     logf("P2 loadout restored: char=%08x slots=%d created=%d failed=%d", ch, restored, created, failed);
+}
+
+// Diagnostic self-test: clear P2's normal weapon slots 0..5 and let restoreP2Loadout recreate them
+// from the live snapshot on the next tick (same path used after a checkpoint recreates char1).
+static void testP2LoadoutRestore() {
+    if (!g_activated || !g_char1 || !g_p2LoadoutHas || !orig_attachWeapon) {
+        logf("cmd: testp2 needs active P2 + snapshot");
+        return;
+    }
+    __try {
+        for (int s = 0; s < 6; s++) *(uint32_t*)(uintptr_t)(g_char1 + 0xdb0 + s * 4) = 0;
+        g_p2LoadoutForChar = 0;
+        logf("cmd: testp2 -> cleared P2 slots 0..5, restore queued");
+    } __except (EXCEPTION_EXECUTE_HANDLER) { logf("cmd: testp2 exception"); }
 }
 
 // Copy P1's current weapon loadout (slot -> weapon type + clip/total ammo) to P2. Triggered by the
