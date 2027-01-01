@@ -26,6 +26,8 @@ ShotPower=1.0
 Screens=1
 ; 1 = P1 on right monitor / P2 on left
 SwapScreens=0
+; Split orientation: 0 = left/right (P1 left, P2 right), 1 = top/bottom (P1 top, P2 bottom)
+SplitHorizontal=0
 InfiniteAmmo=0
 InfiniteTeng=0
 P2Invuln=0

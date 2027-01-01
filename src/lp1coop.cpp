@@ -92,6 +92,7 @@ static volatile float g_optAirPullStep = 30.0f;   // air anchor pull step per fr
 static volatile float g_optShotPower = 1.0f;      // player shots damage multiplier (>=1)
 static volatile int g_optTwoScreens = 0;          // 0 = single monitor (default), 1 = span both monitors
 static volatile int g_optSwapScreens = 0;         // 0 = P1 left / P2 right, 1 = P1 right / P2 left
+static volatile int g_optSplitHorizontal = 0;     // 0 = vertical split (left/right), 1 = horizontal (top/bottom)
 static volatile int g_optInfiniteAmmo = 0;        // keep mags/total ammo topped up (0 = normal ammo)
 static volatile int g_optInfiniteTeng = 0;        // keep P1 T-ENG full (0 = normal drain)
 static volatile int g_optP2Invuln = 0;            // P2 cannot be damaged (0 = normal health)
@@ -108,21 +109,21 @@ static volatile int g_optHdrMode = 0;             // engine HDR mode: 0 = Low, 1
 static volatile int g_menuOpen = 0;
 static volatile int g_menuSel = 0;
 static volatile int g_menuDirty = 0;
-#define OPT_COUNT 23
+#define OPT_COUNT 24
 static const wchar_t* kMenuNames[OPT_COUNT] = {
     L"Player Speed (x)", L"VS Speed (x)", L"Anchor Length",
     L"FOV (deg)", L"HUD Hide (sec)", L"Air Pull Speed", L"Shot Power (x)", L"Screen Layout",
     L"Swap Screens", L"Infinite Ammo", L"Infinite T-ENG", L"P2 Invulnerable", L"Friendly Fire",
     L"P1 Infinite HP", L"P1 Unaffected", L"Pull P2 After Cutscene",
     L"Brightness (%)", L"Gamma (darken)", L"Highlight Limit (%)", L"White Balance (K)",
-    L"LB Pull Partner (P1/P2)", L"HDR (game)", L"Windows HDR"
+    L"LB Pull Partner (P1/P2)", L"HDR (game)", L"Windows HDR", L"Split Orientation"
 };
 // F8 menu pages: page 0 = main gameplay/co-op options, page 1 = LIGHTING / DISPLAY options in their
 // own panel. Switch pages with Tab or F9 while the menu is open.
 static volatile int g_menuPage = 0;
-#define MENU_MAIN_COUNT 17
+#define MENU_MAIN_COUNT 18
 #define MENU_DISPLAY_COUNT 6
-static const int kMainPageMap[MENU_MAIN_COUNT] = { 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,20 };
+static const int kMainPageMap[MENU_MAIN_COUNT] = { 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,20,23 };
 static const int kDisplayPageMap[MENU_DISPLAY_COUNT] = { 16,17,18,19,21,22 };
 static inline int menuPageCount() { return g_menuPage ? MENU_DISPLAY_COUNT : MENU_MAIN_COUNT; }
 static inline int menuOptIndex(int sel) {
@@ -338,6 +339,8 @@ static void loadOptionsIni(const char* ini) {
         if (sb[0]) g_optTwoScreens = (atoi(sb) == 1) ? 0 : 1;
         sb[0]=0; GetPrivateProfileStringA("options", "SwapScreens", "", sb, sizeof(sb), ini);
         if (sb[0]) g_optSwapScreens = (atoi(sb) != 0) ? 1 : 0;
+        sb[0]=0; GetPrivateProfileStringA("options", "SplitHorizontal", "", sb, sizeof(sb), ini);
+        if (sb[0]) g_optSplitHorizontal = (atoi(sb) != 0) ? 1 : 0;
         sb[0]=0; GetPrivateProfileStringA("options", "InfiniteAmmo", "", sb, sizeof(sb), ini);
         if (sb[0]) g_optInfiniteAmmo = (atoi(sb) != 0) ? 1 : 0;
         sb[0]=0; GetPrivateProfileStringA("options", "InfiniteTeng", "", sb, sizeof(sb), ini);
@@ -388,6 +391,7 @@ static void saveOptionsIni() {
     snprintf(v, sizeof(v), "%.2f", (double)g_optShotPower); WritePrivateProfileStringA("options", "ShotPower", v, p);
     WritePrivateProfileStringA("options", "Screens", g_optTwoScreens ? "2" : "1", p);
     WritePrivateProfileStringA("options", "SwapScreens", g_optSwapScreens ? "1" : "0", p);
+    WritePrivateProfileStringA("options", "SplitHorizontal", g_optSplitHorizontal ? "1" : "0", p);
     WritePrivateProfileStringA("options", "InfiniteAmmo", g_optInfiniteAmmo ? "1" : "0", p);
     WritePrivateProfileStringA("options", "InfiniteTeng", g_optInfiniteTeng ? "1" : "0", p);
     WritePrivateProfileStringA("options", "P2Invuln", g_optP2Invuln ? "1" : "0", p);
@@ -586,6 +590,7 @@ static void clampOpt(int i, int dir) {
         case 20: g_optLbPullP2 = g_optLbPullP2 ? 0 : 1; break;
         case 21: g_optHdrMode = (g_optHdrMode + 1) % 3; break;
         case 22: winHdrToggle(); break;
+        case 23: g_optSplitHorizontal = g_optSplitHorizontal ? 0 : 1; break;
     }
     if (i >= 16 && i != 22) applyScreenGamma();
     g_menuDirty = 1;
@@ -616,6 +621,7 @@ static void optValueText(int i, wchar_t* out, int n) {
         case 20: swprintf_s(out, n, g_optLbPullP2 ? L"on" : L"off"); break;
         case 21: swprintf_s(out, n, g_optHdrMode == 2 ? L"High" : (g_optHdrMode == 1 ? L"Medium" : L"Low")); break;
         case 22: swprintf_s(out, n, g_winHdrState == 1 ? L"On" : (g_winHdrState == 0 ? L"Off" : L"n/a")); break;
+        case 23: swprintf_s(out, n, g_optSplitHorizontal ? L"Top/Bottom" : L"Left/Right"); break;
         default: out[0] = 0;
     }
 }
@@ -3736,6 +3742,23 @@ static void __fastcall hkReadPadImpl(void* self, void* edx) {
     orig_readPad(self, nullptr);
     if (g_activated) {
         uint32_t idx = *(uint32_t*)((uint8_t*)self + 4);
+        // During a cutscene the engine only checks P1's pad for skip/advance; merge P2's button
+        // masks into P1 so either controller can advance the cutscene.
+        if (g_splitScreen && splitCutsceneActive()) {
+            uint32_t am2 = readU32Safe(A(GA.areaMgrGlobal));
+            uint32_t q0 = am2 ? readU32Safe(am2 + 0x30) : 0;
+            uint32_t q1 = am2 ? readU32Safe(am2 + 0x34) : 0;
+            static const uint32_t kMaskOff[5] = { 0xc8, 0xd0, 0xd4, 0xd8, 0xdc };
+            if (q0 && q1) {
+                for (int i = 0; i < 5; i++) {
+                    uint32_t b = readU32Safe(q1 + kMaskOff[i]);
+                    if (b && ptrReadable4(q0 + kMaskOff[i])) {
+                        uint32_t* a = (uint32_t*)(uintptr_t)(q0 + kMaskOff[i]);
+                        *a |= b;
+                    }
+                }
+            }
+        }
         // View/Select button = bit 0x80000000 in masks 0/1/3/4 (verified with live pad trace:
         // XInput Back 0x20 -> masks m0=m1=m3=m4=0x80000000). In split mode repurpose it: consume
         // the bit so the engine never opens the PDA (old clearDeadRefs branch at 0x95e1da), and
@@ -4937,11 +4960,29 @@ static void __fastcall hkCamUpdate(void* self, void* edx) {
     }
     orig_camUpdate(self, nullptr);
     if (g_splitScreen && g_activated && !splitCutsceneActive() && !splitMenuActive()) {
-        __try { splitCopyVpEnv((uint32_t)(uintptr_t)self); splitApplyFov((uint32_t)(uintptr_t)self); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        __try {
+            // F8 "Split Orientation = Top/Bottom": orig_camUpdate just computed the vertical
+            // left/right regions from viewport modes 4/5; rewrite them as top/bottom halves.
+            if (g_optSplitHorizontal) {
+                uint8_t* sc = (uint8_t*)self;
+                uint8_t* vp0 = sc + 0x30;
+                uint8_t* vp1 = sc + 0x30 + 0x560;
+                int r1 = *(int*)(vp1 + 0x1c), b0 = *(int*)(vp0 + 0x20), y0 = *(int*)(vp0 + 0x18);
+                int W = r1, H = b0 - y0;
+                if (W > 64 && H > 64) {
+                    *(int*)(vp0 + 0x14) = 0;  *(int*)(vp0 + 0x18) = 0;
+                    *(int*)(vp0 + 0x1c) = W;  *(int*)(vp0 + 0x20) = H / 2;
+                    *(int*)(vp1 + 0x14) = 0;  *(int*)(vp1 + 0x18) = H / 2;
+                    *(int*)(vp1 + 0x1c) = W;  *(int*)(vp1 + 0x20) = H;
+                }
+            }
+            splitCopyVpEnv((uint32_t)(uintptr_t)self); splitApplyFov((uint32_t)(uintptr_t)self);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
 }
 
 static DWORD g_pullP2At = 0; // after a cutscene ends, when to pull P2 next to P1 (0 = none)
+static float g_lastP1Teng = -1.0f; // last P1 T-ENG sample, used to mirror drain/pickups onto P2
 static int g_hdrApplied = -1;
 // Apply engine HDR level live: sRender->setHDR (0x4320d0) takes 0=Low, 1=Medium, 3=High and requires the
 // matching capability bit in sRender+0x1b1d0 (bit0 Low, bit2 Medium, bit1 High). Doing it through the
@@ -5207,6 +5248,27 @@ static void tick() {
             float tmax = *(float*)(uintptr_t)(ch0 + 0x1220);
             if (tmax > 0.01f && tmax < 1.0e7f) *(float*)(uintptr_t)(ch0 + 0x1224) = tmax;
         } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    // P2 T-ENG sync: the engine only drains/updates local slot 0's T-ENG; mirror P1's per-tick
+    // delta onto P2 (drain and pickups) when Infinite T-ENG is off.
+    if (g_splitScreen && !g_optInfiniteTeng && g_char1 && !splitCutsceneActive()) {
+        __try {
+            float t0 = *(float*)(uintptr_t)(ch0 + 0x1224);
+            float t1 = *(float*)(uintptr_t)(g_char1 + 0x1224);
+            if (g_lastP1Teng >= 0.0f && t0 == t0 && t1 == t1) {
+                float d = t0 - g_lastP1Teng;
+                if (d > -500.0f && d < 500.0f && fabsf(d) > 0.0001f) {
+                    float nt = t1 - d;
+                    if (nt < 0.0f) nt = 0.0f;
+                    float mx = *(float*)(uintptr_t)(g_char1 + 0x1220);
+                    if (mx > 0.0f && mx < 1.0e7f && nt > mx) nt = mx;
+                    *(float*)(uintptr_t)(g_char1 + 0x1224) = nt;
+                }
+            }
+            g_lastP1Teng = t0;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    } else {
+        g_lastP1Teng = -1.0f;
     }
     // F8 P1 Infinite HP / P1 Unaffected: pin P1 life at max and clear death/down flags every tick so
     // scripted or non-damageCore life loss can never down him either.
