@@ -4979,11 +4979,12 @@ static bool weaponObjInfo(uint32_t wp, uint32_t* outType) {
     return true;
 }
 static void snapshotP2Loadout(uint32_t ch) {
-    return; // disabled: manually created replacement weapons crash (0x7c05ad null +0x1a24)
     if (!ch || !charPtrOk(ch) || !ptrReadableRange(ch + 0xdb0, 32)) return;
     P2WeaponSnap tmp[8] = {};
     int n = 0;
-    for (int s = 0; s < 8; s++) {
+    // Only normal weapon slots 0..5; slots 6/7 are special (anchor/grenade) and are recreated by
+    // the engine at every checkpoint. Skipping them avoids cross-class slot mismatches.
+    for (int s = 0; s < 6; s++) {
         uint32_t wp = *(uint32_t*)(uintptr_t)(ch + 0xdb0 + s * 4);
         uint32_t tid = 0;
         if (!weaponObjInfo(wp, &tid)) continue;
@@ -4997,18 +4998,20 @@ static void snapshotP2Loadout(uint32_t ch) {
 }
 typedef uint32_t (__cdecl *fn_newWeaponByType)(uint32_t typeId);
 static void restoreP2Loadout(uint32_t ch) {
-    return; // disabled (crash fix)
     if (!ch || !charPtrOk(ch)) return;
     if (!g_p2LoadoutHas) { g_p2LoadoutForChar = ch; g_p2LoadoutSettle = 45; return; }
     int restored = 0, created = 0, failed = 0;
-    __try {
-        for (int s = 0; s < 8; s++) {
-            if (!g_p2Loadout[s].valid) continue;
-            uint32_t wantTid = g_p2Loadout[s].typeId;
-            uint32_t cur = *(uint32_t*)(uintptr_t)(ch + 0xdb0 + s * 4);
-            uint32_t curTid = 0;
-            bool same = weaponObjInfo(cur, &curTid) && curTid == wantTid;
-            uint32_t wp = cur;
+    // Mirror the engine's own loadout construction (createCharacter 0x6273bf): factory 0x66e1f0,
+    // active/equipped flags (+0xbec bit31, +0xd86=1, +0x1154), ammo, then attachWeaponToSlot 0x67ef30.
+    // Older restore omitted the flags and crashed at 0x7c05ad; slots >=6 are left to the engine.
+    for (int s = 0; s < 6; s++) {
+        if (!g_p2Loadout[s].valid) continue;
+        uint32_t wantTid = g_p2Loadout[s].typeId;
+        uint32_t cur = readU32Safe(ch + 0xdb0 + s * 4);
+        uint32_t curTid = 0;
+        bool same = weaponObjInfo(cur, &curTid) && curTid == wantTid;
+        uint32_t wp = cur;
+        __try {
             if (!same) {
                 wp = ((fn_newWeaponByType)A(0x66e1f0))(wantTid);
                 if (!wp || !weaponObjInfo(wp, nullptr)) {
@@ -5016,6 +5019,9 @@ static void restoreP2Loadout(uint32_t ch) {
                     logf("P2 loadout restore: slot=%d create failed tid=%08x wp=%08x", s, wantTid, wp);
                     continue;
                 }
+                *(uint32_t*)(uintptr_t)(wp + 0xbec) |= 0x80000000u;
+                *(uint8_t*)(uintptr_t)(wp + 0xd86) = 1;
+                *(uint8_t*)(uintptr_t)(wp + 0x1154) = *(uint8_t*)(uintptr_t)(ch + 0x19);
                 if (orig_attachWeapon) orig_attachWeapon((void*)(uintptr_t)ch, nullptr, wp, (uint32_t)s);
                 created++;
             }
@@ -5024,8 +5030,8 @@ static void restoreP2Loadout(uint32_t ch) {
                 *(uint16_t*)(uintptr_t)(wp + 0x1984) = g_p2Loadout[s].total;
             }
             restored++;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) { failed++; }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { failed++; }
+    }
     g_p2LoadoutForChar = ch;
     g_p2LoadoutSettle = 60;
     logf("P2 loadout restored: char=%08x slots=%d created=%d failed=%d", ch, restored, created, failed);
