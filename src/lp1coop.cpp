@@ -740,6 +740,24 @@ static bool charPtrOk(uint32_t ch) {
     if ((vt & 0x00ffffffu) == 0x00c1bbccu) return false;
     return true;
 }
+// Block the optional LB pull while the engine is in a transition/death state. Pulling a player who
+// just fell/died interrupts the engine's checkpoint/character rebuild (STAGE RESET storms) and can
+// leave the HUD detached. Wait until both players are alive and the stage is settled.
+static bool splitPullBlocked(uint32_t ch0, uint32_t ch1) {
+    if (!g_splitScreen) return false;
+    if ((int32_t)(GetTickCount() - g_settleUntil) < 0) return true;
+    if (splitCutsceneActive() || splitMenuActive()) return true;
+    if (!ch0 || !ch1 || !charPtrOk(ch0) || !charPtrOk(ch1)) return true;
+    uint32_t d0 = readU32Safe(ch0 + 0xd90), d1 = readU32Safe(ch1 + 0xd90);
+    if ((d0 & 0x8004u) || (d1 & 0x8004u)) return true;
+    float l0 = 0.0f, l1 = 0.0f;
+    __try {
+        l0 = *(float*)(uintptr_t)(ch0 + 0x1218);
+        l1 = *(float*)(uintptr_t)(ch1 + 0x1218);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return true; }
+    return !(l0 > 0.0f) || !(l1 > 0.0f);
+}
+
 static uint32_t readU32Safe(uint32_t va) {
     if (!ptrReadable4(va)) return 0;
     __try { return *(uint32_t*)(uintptr_t)va; } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
@@ -3258,6 +3276,7 @@ static fn_hudDraw orig_hudDraw = nullptr;
 static int g_hudGateLogs = 0;
 static int g_hudState[2] = { -1, -1 };
 static int g_hudStateLogs = 0;
+static volatile int g_hudRepairPending = 0; // set on STAGE RESET: rebuild/re-register HUD objects for both players after settle
 static void __fastcall hkHudDraw(void* self, void* edx, void* ctx) {
     (void)edx;
     if (g_splitScreen && splitCutsceneActive()) return;
@@ -3322,7 +3341,15 @@ static void ensureSplitHud(uint32_t p1) {
     };
     for (int i = 0; i < 4; i++) {
         uint32_t existing = readU32Safe(p1 + units[i].off);
-        if (existing) continue;
+        if (existing && ptrReadableRange(existing, 4)) {
+            uint32_t evt = readU32Safe(existing);
+            if (evt >= 0x400000u && evt < 0x00c00000u) continue; // live object with an exe vtable
+        }
+        if (existing) {
+            // Stale/freed HUD pointer left by a stage/character reset: drop it and recreate the object.
+            logf("ensureSplitHud: stale hud ptr p=%08x off=%03x -> %08x, recreating", p1, units[i].off, existing);
+            __try { *(uint32_t*)(uintptr_t)(p1 + units[i].off) = 0; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        }
         __try {
             uint32_t pool = *(uint32_t*)(A(GA.poolGlobal));
             if (!pool || !ptrReadable4(pool)) return;
@@ -3342,6 +3369,22 @@ static void ensureSplitHud(uint32_t p1) {
         } __except (EXCEPTION_EXECUTE_HANDLER) {
             logf("ensureSplitHud: exception creating %s", units[i].name);
         }
+    }
+}
+
+// HUD repair after stage resets: both player slots must have live, registered HUD objects (uIdCockpit00
+// et al.). Stage resets swap/recreate player controllers and characters; the old HUD objects can be
+// freed or stay detached from the new slot, leaving both screens without HUD until a full restart.
+static void repairSplitHud(uint32_t p0, uint32_t p1, const char* why) {
+    if (!g_splitScreen) return;
+    ensureSplitHud(p0);
+    ensureSplitHud(p1);
+    if (g_hudRepairPending) {
+        g_hudRepairPending = 0;
+        g_hudState[0] = g_hudState[1] = -1;
+        logf("hud repair (%s): p0=%08x hud=%08x/%08x/%08x/%08x p1=%08x hud=%08x/%08x/%08x/%08x",
+             why, p0, readU32Safe(p0 + 0x16c), readU32Safe(p0 + 0x170), readU32Safe(p0 + 0x174), readU32Safe(p0 + 0x178),
+             p1, readU32Safe(p1 + 0x16c), readU32Safe(p1 + 0x170), readU32Safe(p1 + 0x174), readU32Safe(p1 + 0x178));
     }
 }
 
@@ -4872,6 +4915,7 @@ static void restoreP2Loadout(uint32_t ch) {
 static void resetStageCoopState() {
     g_activated = 0; g_ctrl1 = 0; g_char1 = 0; g_char0 = 0; g_ctrl0 = 0; g_cam0 = 0; g_cam1 = 0;
     g_splitP2Creating = false; g_splitCamCfgDone = 0;
+    g_hudRepairPending = 1;
     g_pullP2At = 0; g_cutSeen = 0;
     // Keep P2's captured loadout; it will be re-applied to the recreated char1.
     g_p2LoadoutForChar = 0; g_p2LoadoutSettle = 0;
@@ -5006,7 +5050,7 @@ static void tick() {
                         *(uint8_t*)(uintptr_t)(p0 + 0xb8) = (uint8_t)splitVpForSlot(0);
                         *(uint8_t*)(uintptr_t)(p1 + 0xb8) = (uint8_t)splitVpForSlot(1);
                     } __except (EXCEPTION_EXECUTE_HANDLER) {}
-                    ensureSplitHud(p1);
+                    repairSplitHud(p0, p1, "adopt");
                 }
                 g_activated = 1; return;
             }
@@ -5032,7 +5076,7 @@ static void tick() {
         logf("createUnits -> ctrl1=%08x cam1=%08x hud1=%08x/%08x/%08x/%08x flags1=%04x", ctrl1, *(uint32_t*)(p1 + 0x164),
              *(uint32_t*)(p1 + 0x16c), *(uint32_t*)(p1 + 0x170), *(uint32_t*)(p1 + 0x174), *(uint32_t*)(p1 + 0x178), *(uint16_t*)(p1 + 8));
         if (!*(uint32_t*)(p1 + 0x164)) createCameraForP2((void*)p1, 1);
-        if (g_splitScreen) ensureSplitHud(p1);
+        if (g_splitScreen) repairSplitHud(p0, p1, "create");
         if (ctrl1) {
             ((fn_resetLoadout)(A(GA.resetLoadout)))((void*)(p1 + 4), (void*)ctrl1);
             ((fn_createCharacter)(A(GA.createCharacter)))((void*)ctrl1, 0, 0, 0);
@@ -5093,9 +5137,14 @@ static void tick() {
                     uint32_t m0 = *(uint32_t*)(uintptr_t)(p0 + 0xc8);
                     uint32_t lb = (m0 & 0x00020000u) ? 1u : 0u;
                     if (lb && !s_lbPrevP1) {
-                        teleportNextTo(ch1, ch0, 200.0f);
-                        restorePlayerChar(ch1);
-                        logf("LB pull: P2 pulled next to P1 (m0=%08x)", m0);
+                        if (splitPullBlocked(ch0, ch1)) {
+                            static int s_lbSkipLogs1 = 0;
+                            if (s_lbSkipLogs1++ < 10) logf("LB pull skipped (P1 pad): transition/dead state ch0=%08x ch1=%08x", ch0, ch1);
+                        } else {
+                            teleportNextTo(ch1, ch0, 200.0f);
+                            restorePlayerChar(ch1);
+                            logf("LB pull: P2 pulled next to P1 (m0=%08x)", m0);
+                        }
                     }
                     if (m0 != s_lbLastM0 && m0 != 0 && s_lbDbg < 40) {
                         s_lbDbg++;
@@ -5110,10 +5159,15 @@ static void tick() {
                     uint32_t m1 = *(uint32_t*)(uintptr_t)(p1 + 0xc8);
                     uint32_t lb = (m1 & 0x00020000u) ? 1u : 0u;
                     if (lb && !s_lbPrevP2) {
-                        teleportNextTo(ch0, ch1, -200.0f);
-                        restorePlayerChar(ch0);
-                        resetVoidGuards();
-                        logf("LB pull: P1 pulled next to P2 (pad2 m0=%08x)", m1);
+                        if (splitPullBlocked(ch0, ch1)) {
+                            static int s_lbSkipLogs2 = 0;
+                            if (s_lbSkipLogs2++ < 10) logf("LB pull skipped (P2 pad): transition/dead state ch0=%08x ch1=%08x", ch0, ch1);
+                        } else {
+                            teleportNextTo(ch0, ch1, -200.0f);
+                            restorePlayerChar(ch0);
+                            resetVoidGuards();
+                            logf("LB pull: P1 pulled next to P2 (pad2 m0=%08x)", m1);
+                        }
                     }
                     if (m1 != s_lbLastM1 && m1 != 0 && s_lbDbg < 40) {
                         s_lbDbg++;
@@ -5170,7 +5224,7 @@ static void tick() {
         if (g_splitScreen) {
             recoverStuckDeathCamera(ch0, g_cam0, "P1");
             recoverStuckDeathCamera(ch1, g_cam1, "P2");
-            ensureSplitHud(p1);
+            repairSplitHud(p0, p1, "tick");
             // Ensure P2's camera gets the per-player camera preset table (0x616d30 is gated on
             // isLocalPlayer, which is now true for slot 1 in split mode). Log once per camera ptr.
             if (g_cam1 && g_cam1 != g_splitCamCfgDone) {
