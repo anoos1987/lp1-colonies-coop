@@ -3653,6 +3653,11 @@ static fn_readPad orig_readPad = nullptr;
 // pad1 -> P2 in split). Nothing else is remapped: all other buttons pass through natively.
 static uint32_t g_prevLocalRb = 0;
 static uint32_t g_prevLocalRb1 = 0;
+static DWORD g_lastPadPollMs[2] = { 0, 0 };
+static void splitFillPadEntry(uint32_t pad, int idx) {
+    typedef void (__fastcall *fn_copyPad)(void* pad, void* edx, int entryIdx, int devIdx);
+    ((fn_copyPad)A(0x5ebe50))((void*)pad, nullptr, idx, idx);
+}
 static void applyRbSideJump(void* self, uint32_t* prevRb) {
     uint32_t* m = (uint32_t*)((uint8_t*)self + 0x08);
     const uint32_t RB = 0x00010000u;      // m0 RB bit (live probe: A=0x10000002, LSB=0x20, RB=0x10000)
@@ -3706,6 +3711,11 @@ static void __fastcall hkReadPadImpl(void* self, void* edx) {
         if (idx == 1 && g_splitScreen) {
             uint32_t pad = *(uint32_t*)(A(GA.padGlobal));
             if (pad) splitFillEntry1(pad);
+        } else if (idx == 0 && g_splitScreen && (splitCutsceneActive() || splitMenuActive())) {
+            // Hint/pause/result screens run outside the normal character update loop; refresh pad
+            // entry 0 from device 0 the same way splitFillEntry1 refreshes entry 1 for P2.
+            uint32_t pad = *(uint32_t*)(A(GA.padGlobal));
+            if (pad) splitFillPadEntry(pad, 0);
         } else if (idx == 1) {
             uint32_t pad = *(uint32_t*)(A(GA.padGlobal));
             if (pad) {
@@ -3754,20 +3764,36 @@ static void __fastcall hkReadPadImpl(void* self, void* edx) {
     orig_readPad(self, nullptr);
     if (g_activated) {
         uint32_t idx = *(uint32_t*)((uint8_t*)self + 4);
-        // During a cutscene the engine only checks P1's pad for skip/advance; merge P2's button
-        // masks into P1 so either controller can advance the cutscene.
-        if (g_splitScreen && splitCutsceneActive()) {
+        // During cutscenes and full-screen menus/hints/result screens the engine UI often polls only
+        // one player's pad and the normal per-character input loop is paused. Make sure both pads are
+        // polled and merge both controllers' button masks into both players so either gamepad can
+        // advance/dismiss the screen (A on P1 or P2). Mask array in PlPad = self+0x08..+0x18
+        // (cPlayer+0xc8..+0xd8); the old cutscene list skipped +0xcc and touched +0xdc instead.
+        if (g_splitScreen && (splitCutsceneActive() || splitMenuActive())) {
             uint32_t am2 = readU32Safe(A(GA.areaMgrGlobal));
             uint32_t q0 = am2 ? readU32Safe(am2 + 0x30) : 0;
             uint32_t q1 = am2 ? readU32Safe(am2 + 0x34) : 0;
-            static const uint32_t kMaskOff[5] = { 0xc8, 0xd0, 0xd4, 0xd8, 0xdc };
+            uint32_t pg = readU32Safe(A(GA.padGlobal));
+            DWORD now = GetTickCount();
+            if (idx <= 1) g_lastPadPollMs[idx] = now;
+            uint32_t pl[2] = { q0, q1 };
+            for (int s = 0; s < 2; s++) {
+                if (!pl[s] || !pg) continue;
+                void* other = (void*)(uintptr_t)(pl[s] + 0xc0);
+                if (other == self) continue;
+                if ((DWORD)(now - g_lastPadPollMs[s]) <= 8u) continue;
+                splitFillPadEntry(pg, s);
+                orig_readPad(other, nullptr);
+                g_lastPadPollMs[s] = now;
+            }
             if (q0 && q1) {
+                static const uint32_t kMaskOff[5] = { 0xc8, 0xcc, 0xd0, 0xd4, 0xd8 };
                 for (int i = 0; i < 5; i++) {
+                    uint32_t a = readU32Safe(q0 + kMaskOff[i]);
                     uint32_t b = readU32Safe(q1 + kMaskOff[i]);
-                    if (b && ptrReadable4(q0 + kMaskOff[i])) {
-                        uint32_t* a = (uint32_t*)(uintptr_t)(q0 + kMaskOff[i]);
-                        *a |= b;
-                    }
+                    uint32_t u = a | b;
+                    if (u != a) { __try { *(uint32_t*)(uintptr_t)(q0 + kMaskOff[i]) = u; } __except (EXCEPTION_EXECUTE_HANDLER) {} }
+                    if (u != b) { __try { *(uint32_t*)(uintptr_t)(q1 + kMaskOff[i]) = u; } __except (EXCEPTION_EXECUTE_HANDLER) {} }
                 }
             }
         }
