@@ -3546,6 +3546,12 @@ static void splitFillEntry1(uint32_t pad) {
 }
 
 static void __fastcall hkReadPad(void* self, void* edx) {
+    // The engine's caller (clearDeadRefs 0x95e0e0) expects ecx to still hold this PlPad pointer when
+    // readPad returns (the original 0x95d600 leaves ecx=self). Our hook's post-processing below
+    // clobbers ecx, which crashed at 0x95e1da (write [ecx+8]) whenever the PDA/message object
+    // (player+0x174, byte +0x28 bit 1) was active - e.g. opening the PDA with controller Back/View
+    // or Select. Keep self in a volatile local and restore ecx as the very last instruction.
+    void* volatile retSelf = self;
     if (g_activated && g_ctrl1) {
         uint32_t idx = *(uint32_t*)((uint8_t*)self + 4);
         if (idx == 1 && g_splitScreen) {
@@ -3620,6 +3626,7 @@ static void __fastcall hkReadPad(void* self, void* edx) {
         g_prevLocalRb = 0;
         g_prevLocalRb1 = 0;
     }
+    __asm { mov ecx, retSelf }
 }
 
 // ---------------- P2 void-fall protection (last-grounded rescue + host/client sync) ----------------
