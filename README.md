@@ -20,8 +20,12 @@ Two-player **local split-screen co-op for the single-player campaign** on one PC
 - **القوائم والفيديوهات والعروض**: تظهر 16:9 طبيعية على الشاشة الأساسية وتُنسخ على الثانية (في وضع الشاشتين).
 - **قائمة F8** (تظهر على الشاشتين وتُحفظ في `lp1coop.ini`):
   - الصفحة الرئيسية: سرعة اللاعب/الـ VS، طول الخطاف، FOV، مؤقت إخفاء الهود، قوة الطلقات، **Screen Layout (شاشة/شاشتين)**، Swap Screens، ذخيرة لا نهائية، T-ENG لا نهائي، حصانة P2، صداقة النيران، P1 Infinite HP، P1 Unaffected، سحب P2 بعد العروض، LB Pull Partner.
-  - صفحة **LIGHTING / DISPLAY** (Tab أو F9): Brightness، Gamma، Highlight Limit، White Balance، HDR (Low/Medium/High).
+  - صفحة **LIGHTING / DISPLAY** (Tab أو F9): Brightness، Gamma، Highlight Limit، White Balance، HDR (Low/Medium/High)، Windows HDR (تشغيل/إطفاء HDR حق ويندوز).
 - **LB Pull Partner**: LB عند P1 يسحب P2 لمكانه، وLB عند P2 يسحب P1 لمكانه.
+- **زر View/Select (وضع الشاشتين)**: ينسخ تجهيز أسلحة P1 الحالي (النوع + الذخيرة) إلى P2، والزر محجوز للمود فما يفتح الـPDA (وكراش الـPDA القديم انحل).
+- **Windows HDR**: من F8 ← LIGHTING / DISPLAY ← Windows HDR تشغّل/تطفي HDR حق ويندوز لكل الشاشات المدعومة من داخل اللعبة، والمود يراقب تغيير HDR ويعيد تطبيق/إرجاع gamma الرامب عشان الإضاءة ما تخرب.
+- **Infinite Ammo** يشمل بعد مدفع الـCannon الداخلي للآلي الجديد (uVs53) — يرجع يتعبى 30.
+- **ثبات**: إعادة بناء/ربط الـHUD للاعبين بعد أي STAGE RESET، ومنع سحب LB وقت الكت سين/الموت/انتقال المرحلة.
 - سحب P2 تلقائياً بعد العروض، منع الضرر الودّي (اختياري)، إصلاحات كاميرا/هود P2.
 - **الإعدادات الافتراضية قريبة من اللعبة الأصلية** (سرعة 1.0، طول الخطاف 1200، FOV 50، الهود ثابت، ذخيرة/طاقة/دم طبيعي).
 
@@ -134,8 +138,12 @@ build.bat
 - **Menus, videos & cutscenes**: rendered 16:9 at 1920×1080 on the primary monitor and mirrored to the second monitor (two-monitor mode).
 - **F8 options overlay** (saved to `lp1coop.ini`):
   - Main page: player/VS speed, anchor length, FOV, HUD auto-hide delay, shot power, **Screen Layout (1/2 screens)**, Swap Screens, infinite ammo, infinite T-ENG, P2 invulnerability, friendly fire, P1 Infinite HP, P1 Unaffected, Pull P2 After Cutscene, LB Pull Partner.
-  - **LIGHTING / DISPLAY** page (Tab/F9): Brightness, Gamma, Highlight Limit, White Balance, HDR (Low/Medium/High).
+  - **LIGHTING / DISPLAY** page (Tab/F9): Brightness, Gamma, Highlight Limit, White Balance, HDR (Low/Medium/High), Windows HDR (On/Off toggle for Windows HDR).
 - **LB Pull Partner**: LB on P1 pulls P2 to P1; LB on P2 pulls P1 to P2.
+- **View/Select button (split mode)**: copies P1's current weapon loadout (weapon types + ammo) to P2; the button is consumed by the mod, so it no longer opens the PDA (and the old PDA crash is fixed).
+- **Windows HDR**: F8 -> LIGHTING/DISPLAY -> Windows HDR toggles Windows HDR (Advanced Color) on all active HDR-capable monitors from inside the game. The mod also watches Windows HDR changes and restores/re-applies the gamma ramp so the game lighting is not left wrong.
+- **Infinite Ammo** also covers the new Vital Suit (uVs53) internal Cannon (refilled to 30).
+- **Stability**: HUD objects for both players are rebuilt/re-registered after stage resets; LB pull is ignored during cutscenes/death/stage transitions.
 - Automatic P2 pull after cutscenes, optional friendly-fire blocking, P2 camera/HUD fixes.
 - **Defaults are kept close to the original game** (speed 1.0, anchor 1200, FOV 50, HUD always visible, normal ammo/T-ENG/health).
 
