@@ -837,6 +837,16 @@ static bool charPtrOk(uint32_t ch) {
     if ((vt & 0x00ffffffu) == 0x00c1bbccu) return false;
     return true;
 }
+static int charCategorySafe(uint32_t ch) {
+    if (!ch || !charPtrOk(ch) || !ptrReadableRange(ch + 0xb85, 1)) return -1;
+    return (int)*(uint8_t*)(uintptr_t)(ch + 0xb85);
+}
+// Mounting/dismounting a Vital Suit swaps ctrl0+0x30 between the on-foot human (category 1) and
+// the VS actor (category 2) while the controller/stage stay the same. That is NOT a stage reset.
+static bool isVsMountSwap(uint32_t oldCh, uint32_t newCh) {
+    int a = charCategorySafe(oldCh), b = charCategorySafe(newCh);
+    return (a == 1 && b == 2) || (a == 2 && b == 1);
+}
 static uint32_t readU32Safe(uint32_t va) {
     if (!ptrReadable4(va)) return 0;
     __try { return *(uint32_t*)(uintptr_t)va; } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
@@ -5315,6 +5325,15 @@ static P2WeaponSnap g_p2Loadout[8] = {};
 static int g_p2LoadoutHas = 0;
 static uint32_t g_p2LoadoutForChar = 0; // char1 this loadout has been applied to
 static int g_p2LoadoutSettle = 0;       // ticks to wait before re-snapshotting after a restore
+// P2 loadout persistence is for the on-foot human actor only (category b85==1). When P2 mounts a
+// Vital Suit, ctrl1+0x30 becomes the VS actor (b85==2) with its own VS weapon slots: snapshotting
+// or restoring P2's personal weapons onto the VS would replace the mech's cannons/missiles with
+// the player's hand weapons.
+static bool isOnFootHumanChar(uint32_t ch) {
+    if (!ch || !charPtrOk(ch)) return false;
+    if (!ptrReadableRange(ch + 0xb85, 1)) return false;
+    return *(uint8_t*)(uintptr_t)(ch + 0xb85) == 1;
+}
 typedef void (__fastcall *fn_attachWeapon)(void* self, void* edx, uint32_t weapon, uint32_t slot);
 static fn_attachWeapon orig_attachWeapon = nullptr;
 static bool weaponObjInfo(uint32_t wp, uint32_t* outType) {
@@ -5329,7 +5348,7 @@ static bool weaponObjInfo(uint32_t wp, uint32_t* outType) {
     return true;
 }
 static void snapshotP2Loadout(uint32_t ch) {
-    if (!ch || !charPtrOk(ch) || !ptrReadableRange(ch + 0xdb0, 32)) return;
+    if (!isOnFootHumanChar(ch) || !ptrReadableRange(ch + 0xdb0, 32)) return;
     P2WeaponSnap tmp[8] = {};
     int n = 0;
     // Only normal weapon slots 0..5; slots 6/7 are special (anchor/grenade) and are recreated by
@@ -5348,7 +5367,7 @@ static void snapshotP2Loadout(uint32_t ch) {
 }
 typedef uint32_t (__cdecl *fn_newWeaponByType)(uint32_t typeId);
 static void restoreP2Loadout(uint32_t ch) {
-    if (!ch || !charPtrOk(ch)) return;
+    if (!isOnFootHumanChar(ch)) return; // never replace a Vital Suit's weapon slots with P2's loadout
     if (!g_p2LoadoutHas) { g_p2LoadoutForChar = ch; g_p2LoadoutSettle = 45; return; }
     int restored = 0, created = 0, failed = 0;
     // Mirror the engine's own loadout construction (createCharacter 0x6273bf): factory 0x66e1f0,
@@ -5407,7 +5426,7 @@ static void testP2LoadoutRestore() {
 // +0xd86=1, +0x1154), set ammo, then attachWeaponToSlot 0x67ef30.
 static int g_viewCopyLogs = 0;
 static void copyP1LoadoutToP2(uint32_t ch0, uint32_t ch1) {
-    if (!ch0 || !ch1 || ch0 == ch1 || !charPtrOk(ch0) || !charPtrOk(ch1)) return;
+    if (!ch0 || !ch1 || ch0 == ch1 || !isOnFootHumanChar(ch0) || !isOnFootHumanChar(ch1)) return;
     if (!ptrReadableRange(ch0 + 0xdb0, 32) || !ptrReadableRange(ch1 + 0xdb0, 32)) return;
     int copied = 0, created = 0, failed = 0;
     for (int s = 0; s < 8; s++) {
@@ -5527,15 +5546,27 @@ static void tick() {
         return;
     }
     // In-game Restart from the pause menu / skip recompute recreates the local controller+character
-    // (maybe with the same chapter/p0). Treat any P1 pointer change as a transition too.
+    // (maybe with the same chapter/p0). Treat any P1 pointer change as a transition too - except a
+    // Vital Suit mount/dismount, where the same controller just swaps its controlled actor between
+    // the on-foot human and the VS actor. Resetting co-op state there scheduled a stage P2 pull and
+    // teleported P2 to P1 every time P1 entered/left a VS.
     if (g_char0 != ch0 || g_ctrl0 != ctrl0) {
-        if (g_activated) {
-            logf("STAGE RESET detected (char0 %08x -> %08x ctrl0 %08x -> %08x): resetting co-op state", g_char0, ch0, g_ctrl0, ctrl0);
-            resetStageCoopState();
-            moved = true;
-        } else if (g_char0 || g_ctrl0) {
-            if (g_settleLogs < 40) { g_settleLogs++; logf("stage transition: P1 pointers moved (char0 %08x -> %08x ctrl0 %08x -> %08x)", g_char0, ch0, g_ctrl0, ctrl0); }
-            moved = true;
+        if (g_activated && ctrl0 == g_ctrl0 && g_char0 && ch0 && isVsMountSwap(g_char0, ch0)) {
+            static int s_vsSwapLogs = 0;
+            if (s_vsSwapLogs < 12) {
+                s_vsSwapLogs++;
+                logf("P1 VS mount/dismount: actor %08x -> %08x (cat %d -> %d, ctrl %08x unchanged) - not a stage reset",
+                     g_char0, ch0, charCategorySafe(g_char0), charCategorySafe(ch0), ctrl0);
+            }
+        } else {
+            if (g_activated) {
+                logf("STAGE RESET detected (char0 %08x -> %08x ctrl0 %08x -> %08x): resetting co-op state", g_char0, ch0, g_ctrl0, ctrl0);
+                resetStageCoopState();
+                moved = true;
+            } else if (g_char0 || g_ctrl0) {
+                if (g_settleLogs < 40) { g_settleLogs++; logf("stage transition: P1 pointers moved (char0 %08x -> %08x ctrl0 %08x -> %08x)", g_char0, ch0, g_ctrl0, ctrl0); }
+                moved = true;
+            }
         }
         g_char0 = ch0; g_ctrl0 = ctrl0; g_cam0 = *(uint32_t*)(p0 + 0x164);
     }
@@ -5899,14 +5930,17 @@ static void tick() {
         applyCharTuning(ch1);
         d3d9StatsTick(nowMs);
         // P2 loadout persistence: keep a live snapshot of P2's weapons/ammo once things settled; when a
-        // new char1 appears (checkpoint/area reset), apply the snapshot to it.
-        if (g_p2LoadoutForChar != ch1) {
-            if (g_p2LoadoutHas) restoreP2Loadout(ch1);
-            else { g_p2LoadoutForChar = ch1; g_p2LoadoutSettle = 20; }
-        }
-        if (g_p2LoadoutForChar == ch1) {
-            if (g_p2LoadoutSettle > 0) g_p2LoadoutSettle--;
-            else snapshotP2Loadout(ch1);
+        // new char1 appears (checkpoint/area reset), apply the snapshot to it. Skip while P2 is piloting
+        // a Vital Suit (ctrl1+0x30 = VS actor, b85==2) so its VS weapon slots are left untouched.
+        if (isOnFootHumanChar(ch1)) {
+            if (g_p2LoadoutForChar != ch1) {
+                if (g_p2LoadoutHas) restoreP2Loadout(ch1);
+                else { g_p2LoadoutForChar = ch1; g_p2LoadoutSettle = 20; }
+            }
+            if (g_p2LoadoutForChar == ch1) {
+                if (g_p2LoadoutSettle > 0) g_p2LoadoutSettle--;
+                else snapshotP2Loadout(ch1);
+            }
         }
         airAnchorPullAssist(ch0, 0);
         airAnchorPullAssist(ch1, 1);

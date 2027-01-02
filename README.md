@@ -31,6 +31,7 @@ Two-player **local split-screen co-op for the single-player campaign** on one PC
 - **وضع فوق/تحت** (`SplitHorizontal=1` أو من F8 ← Split Orientation): P2 تحت P1. كل نافذة 1920×540، فالهود يتصغّر تلقائياً إلى 75% بنِسب صحيحة (بدون تمطيط)، ومجموعة الرادار تصغر إلى 55% في الزاوية أعلى-يمين، والأداء ~60 إطار (هوك الهود محسّن).
 - **سحب P2 تلقائياً بعد STAGE RESET / Mission Select**: P2 يُسحب جنب P1 بعد تحميل المرحلة أو تغيير المهمة أو إعادة تبنّي P2، فما يظل في موقع المهمة القديمة.
 - **أي يد تأكّد**: في شاشات الشرح/التنبيه/الإيقاف/النتائج والعروض، زر A/التأكيد من يد اللاعب الأول أو الثاني يشتغل (دمج إدخال اليدين).
+- **الآلي (Vital Suit) مع P2**: حفظ تجهيز P2 يشتغل فقط على قدميه وما يستبدل أسلحة الآلي، فـ P2 داخل الآلي يستخدم مدافعه وصواريخه؛ وركوب/نزول P1 للآلي ما يعتبر تغيير مرحلة وما يسحب P2.
 - **الإعدادات الافتراضية قريبة من اللعبة الأصلية** (سرعة 1.0، طول الخطاف 1200، FOV 50، الهود ثابت، ذخيرة/طاقة/دم طبيعي).
 
 ### المتطلبات
@@ -153,6 +154,7 @@ build.bat
 - **Top/Bottom split orientation** (`SplitHorizontal=1` or F8 → Split Orientation): P2 below P1. Each viewport is 1920×540, so the HUD is automatically scaled to 75% with correct proportions (no horizontal stretch), the radar cluster is scaled to 55% in the top-right corner, and the game runs at ~60 fps (optimized HUD hook).
 - **Automatic P2 pull after stage reset / Mission Select**: P2 is pulled next to P1 after a stage load, Mission Select change, or P2 re-adopt so he never stays behind at the old mission position.
 - **Either controller confirms**: hint/help pages, pause, result screens and cutscenes accept A/confirm from either P1 or P2 gamepad (both pads' raw button entries are merged).
+- **Vital Suit with P2**: P2 loadout persistence only touches the on-foot human character, never a VS actor's weapon slots, so P2 inside a VS uses the mech's own weapons; P1 mounting/dismounting a VS is no longer treated as a stage reset and does not pull P2.
 - **Defaults are kept close to the original game** (speed 1.0, anchor 1200, FOV 50, HUD always visible, normal ammo/T-ENG/health).
 
 ### Requirements
